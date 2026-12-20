@@ -1,0 +1,190 @@
+/* Project Aether — application wide stylesheet.
+   Dollar-prefixed colour tokens are substituted by ui.styles.theme. */
+
+QWidget {
+    color: $text_primary;
+    outline: none;
+}
+
+QToolTip {
+    background-color: $bg_secondary;
+    color: $text_primary;
+    border: 1px solid $border;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
+}
+
+/* ---------- Inputs ---------- */
+
+QLineEdit#composerInput {
+    background: transparent;
+    border: none;
+    color: $text_primary;
+    selection-background-color: rgba(0, 200, 255, 0.35);
+    selection-color: $text_primary;
+    padding: 0px 4px;
+}
+
+/* ---------- Scroll areas ---------- */
+
+QScrollArea {
+    background: transparent;
+    border: none;
+}
+
+QScrollArea > QWidget > QWidget {
+    background: transparent;
+}
+
+QScrollBar:vertical {
+    background: transparent;
+    width: 8px;
+    margin: 4px 0px 4px 0px;
+}
+
+QScrollBar::handle:vertical {
+    background: rgba(120, 160, 220, 0.22);
+    border-radius: 4px;
+    min-height: 32px;
+}
+
+QScrollBar::handle:vertical:hover {
+    background: rgba(0, 200, 255, 0.45);
+}
+
+QScrollBar::add-line:vertical,
+QScrollBar::sub-line:vertical,
+QScrollBar::add-page:vertical,
+QScrollBar::sub-page:vertical {
+    background: transparent;
+    height: 0px;
+}
+
+/* ---------- Placeholder pages ---------- */
+
+QLabel#pageTitle {
+    color: $text_primary;
+    font-size: 32px;
+    font-weight: 700;
+}
+
+QLabel#pageEyebrow {
+    color: $cyan_soft;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 2px;
+}
+
+QLabel#pageDescription {
+    color: $text_secondary;
+    font-size: 15px;
+    line-height: 22px;
+}
+
+QLabel#badge {
+    background: rgba(0, 200, 255, 0.10);
+    border: 1px solid rgba(0, 200, 255, 0.38);
+    border-radius: 13px;
+    color: $cyan_soft;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 14px;
+}
+
+QLabel#badgeAmber {
+    background: rgba(255, 182, 72, 0.10);
+    border: 1px solid rgba(255, 182, 72, 0.38);
+    border-radius: 13px;
+    color: $amber;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 14px;
+}
+
+QLabel#noteText {
+    color: $text_muted;
+    font-size: 12px;
+}
+
+QLabel#rowTitle {
+    color: $text_primary;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+QLabel#rowDescription {
+    color: $text_secondary;
+    font-size: 12px;
+}
+
+/* ---------- Buttons ---------- */
+
+QPushButton#linkButton {
+    background: transparent;
+    border: none;
+    color: $cyan;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 2px;
+}
+
+QPushButton#linkButton:hover {
+    color: #8BE8FF;
+}
+
+QPushButton#linkButton:pressed {
+    color: $blue;
+}
+
+QPushButton#ghostButton {
+    background: rgba(17, 28, 43, 0.85);
+    border: 1px solid $border;
+    border-radius: 17px;
+    color: $text_primary;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 8px 18px;
+}
+
+QPushButton#ghostButton:hover {
+    border-color: rgba(0, 200, 255, 0.65);
+    background: rgba(0, 200, 255, 0.10);
+    color: #B9F1FF;
+}
+
+QPushButton#ghostButton:pressed {
+    background: rgba(0, 200, 255, 0.18);
+}
+
+QPushButton#primaryButton {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #00C8FF, stop:1 #367BFF);
+    border: none;
+    border-radius: 17px;
+    color: #04101F;
+    font-size: 13px;
+    font-weight: 700;
+    padding: 9px 20px;
+}
+
+QPushButton#primaryButton:hover {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #3EDBFF, stop:1 #5A96FF);
+}
+
+QPushButton#primaryButton:pressed {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #00A6D6, stop:1 #2A63DB);
+}
+
+QPushButton#dangerButton {
+    background: rgba(255, 92, 122, 0.10);
+    border: 1px solid rgba(255, 92, 122, 0.45);
+    border-radius: 17px;
+    color: $red;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 8px 18px;
+}
+
+QPushButton#dangerButton:hover {
+    background: rgba(255, 92, 122, 0.20);
+}
