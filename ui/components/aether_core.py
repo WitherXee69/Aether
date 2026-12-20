@@ -1,16 +1,3 @@
-"""Aether Core — the holographic geometric visualizer.
-
-A self contained widget that paints a rotating wireframe polyhedron, orbital
-rings, a glowing base and drifting particles.  It is completely independent
-from the rest of the application and exposes a small public API::
-
-    core.set_state("thinking")          # or CoreState.THINKING
-    core.state = CoreState.LISTENING    # property setter
-
-States: idle, listening, thinking, executing.  Parameter changes between
-states are eased so transitions never snap.
-"""
-
 from __future__ import annotations
 
 import math

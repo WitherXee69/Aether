@@ -1,10 +1,3 @@
-"""Global motion preference.
-
-All animated components ask :func:`dur` for their durations, which returns 0
-when the user has turned interface animations off.  The Aether Core reads
-``motion.enabled`` directly so it can stop its timer entirely.
-"""
-
 from __future__ import annotations
 
 from PySide6.QtCore import QObject, Property, Signal

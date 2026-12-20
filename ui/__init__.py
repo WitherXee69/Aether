@@ -1,1 +1,1 @@
-﻿"""User interface package for Aether."""
+"""User interface package for Aether."""

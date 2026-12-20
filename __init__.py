@@ -1,10 +1,3 @@
-﻿"""Project Aether — native PySide6 desktop assistant UI.
-
-The project folder doubles as a Python package, so from the folder that
-contains it you can launch the app with ``python -m Aether`` in addition to
-``python main.py`` from inside the project.
-"""
-
 from __future__ import annotations
 
 import sys

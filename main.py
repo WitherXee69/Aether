@@ -1,15 +1,3 @@
-"""Project Aether — application entry point.
-
-Run from the project folder::
-
-    python main.py
-    python -m main
-
-Or, from the folder that contains the project::
-
-    python -m Aether
-"""
-
 from __future__ import annotations
 
 import sys

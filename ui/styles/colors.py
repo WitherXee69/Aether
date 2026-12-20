@@ -1,10 +1,3 @@
-"""Central colour palette for Project Aether.
-
-Every colour used by the interface lives here so the visual identity can be
-adjusted in one place. Values are hex strings so they can be shared between
-QSS and QPainter based components.
-"""
-
 # Surfaces
 BG_MAIN = "#090D16"
 BG_DEEP = "#060A12"

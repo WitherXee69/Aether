@@ -1,11 +1,3 @@
-"""Vector icon set for Aether.
-
-Icons are painted with QPainter from compact SVG path data instead of bitmap
-assets.  This keeps them crisp at every scale and lets components tint them
-freely.  Brand glyphs (Ollama, OpenAI, Python, Minecraft) are hand drawn with
-QPainter primitives in a 24x24 coordinate space.
-"""
-
 from __future__ import annotations
 
 import math

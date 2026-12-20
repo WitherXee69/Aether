@@ -1,1 +1,1 @@
-﻿"""Design tokens, theme and QSS."""
+"""Design tokens, theme and QSS."""
