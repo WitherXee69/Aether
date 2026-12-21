@@ -1,28 +1,22 @@
-"""Custom slim application bar with status and native window controls."""
-
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
-from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QWidget
+from PySide6.QtCore import QEvent, QRectF, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QWidget
 
-from ui.icons import paint_icon
 from ui.motion import dur
-from ui.painting import draw_aether_mark, qc
-from ui.styles import colors
-from ui.styles.theme import font
-from .status_dot import PulseDot
+from ui.painting import qc
 
 
 class WindowButton(QAbstractButton):
-    """Minimise / maximise / close button with hover wash."""
+    """Minimise / maximise / close button with a quiet hover wash."""
 
     def __init__(self, kind: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._kind = kind  # "min" | "max" | "close"
         self._hover = 0.0
         self._pressed = False
-        self.setFixedSize(42, 32)
+        self.setFixedSize(38, 28)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
@@ -58,12 +52,9 @@ class WindowButton(QAbstractButton):
         self.update()
         super().mouseReleaseEvent(event)
 
-    def set_kind(self, kind: str) -> None:
-        if kind != self._kind:
-            self._kind = kind
-            self.update()
-
     def paintEvent(self, event) -> None:  # noqa: N802
+        from ui.icons import paint_icon
+
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         w, h = float(self.width()), float(self.height())
@@ -72,26 +63,26 @@ class WindowButton(QAbstractButton):
 
         if hover > 0.01 or self._pressed:
             if self._kind == "close":
-                alpha = (0.95 if self._pressed else 0.86) * hover
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(qc("#E54860", alpha))
-                p.drawRoundedRect(rect, 9, 9)
+                p.setBrush(qc("#FF4D7D", (0.92 if self._pressed else 0.82) * hover))
+                p.drawRoundedRect(rect, 8, 8)
             else:
-                p.setPen(QPen(qc("#7FB6FF", 0.14 * hover), 1.0))
-                p.setBrush(qc("#7FB6FF", (0.16 if self._pressed else 0.09) * hover))
-                p.drawRoundedRect(rect, 9, 9)
+                p.setPen(QPen(qc("#FFD0E4", 0.12 * hover), 1.0))
+                p.setBrush(qc("#FFD0E4", (0.18 if self._pressed else 0.09) * hover))
+                p.drawRoundedRect(rect, 8, 8)
 
-        icon_name = "restore" if self._kind == "max" and self._restore_glyph() else ("square" if self._kind == "max" else ("minus" if self._kind == "min" else "x"))
+        restore = self._kind == "max" and self._restore_glyph()
+        icon_name = "restore" if restore else {"min": "minus", "max": "square", "close": "x"}[self._kind]
         if self._kind == "close":
-            color = qc("#FFFFFF", 0.85 + 0.15 * hover)
+            color = qc("#FFFFFF", 0.82 + 0.18 * hover)
         else:
             color = QColor(
-                int(154 + (232 - 154) * hover),
-                int(174 + (241 - 174) * hover),
-                int(205 + (255 - 205) * hover),
+                int(188 + (255 - 188) * hover),
+                int(150 + (236 - 150) * hover),
+                int(180 + (245 - 180) * hover),
             )
-        size = 15.0
-        paint_icon(p, icon_name, QRectF((w - size) / 2, (h - size) / 2, size, size), color, 1.75)
+        size = 13.0
+        paint_icon(p, icon_name, QRectF((w - size) / 2, (h - size) / 2, size, size), color, 1.55)
         p.end()
 
     def _restore_glyph(self) -> bool:
@@ -101,7 +92,7 @@ class WindowButton(QAbstractButton):
 
 
 class TopBar(QWidget):
-    """Drag region, connection status and window controls."""
+    """Transparent drag strip with window controls pinned to the right."""
 
     minimizeRequested = Signal()
     maximizeRequested = Signal()
@@ -109,24 +100,14 @@ class TopBar(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setFixedHeight(56)
+        self.setFixedHeight(38)
         self._maximized = False
+        self._status = "Aether is ready."
         self._drag_offset = None
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(20, 0, 10, 0)
-        layout.setSpacing(0)
-
-        self._mark = _MiniMark()
-        layout.addWidget(self._mark, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addSpacing(6)
-        layout.addWidget(PulseDot(colors.GREEN, 15), 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addSpacing(5)
-        self._status = QLabel("Aether is ready.")
-        self._status.setFont(font(13.5, 500))
-        self._status.setStyleSheet("color: #D5E4F8; background: transparent;")
-        self._status.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        layout.addWidget(self._status, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.setContentsMargins(0, 6, 12, 0)
+        layout.setSpacing(2)
         layout.addStretch(1)
 
         self.btn_min = WindowButton("min")
@@ -153,7 +134,8 @@ class TopBar(QWidget):
         self.btn_max.setToolTip("Restore down" if self._maximized else "Maximize")
 
     def set_status(self, text: str) -> None:
-        self._status.setText(text)
+        """Keep the backend status hook; the strip itself stays minimal."""
+        self._status = text
 
     # -- dragging ------------------------------------------------------------
 
@@ -186,35 +168,3 @@ class TopBar(QWidget):
             event.accept()
             return
         super().mouseDoubleClickEvent(event)
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        w, h = float(self.width()), float(self.height())
-
-        wash = QLinearGradient(0, 0, w, 0)
-        wash.setColorAt(0.0, QColor(0, 180, 255, 16))
-        wash.setColorAt(0.35, QColor(0, 150, 255, 5))
-        wash.setColorAt(1.0, QColor(0, 150, 255, 0))
-        p.fillRect(QRectF(0, 0, w, h), wash)
-
-        line = QLinearGradient(0, 0, w, 0)
-        line.setColorAt(0.0, QColor(40, 80, 125, 0))
-        line.setColorAt(0.08, QColor(48, 96, 146, 160))
-        line.setColorAt(0.6, QColor(44, 86, 132, 120))
-        line.setColorAt(1.0, QColor(44, 86, 132, 0))
-        p.setPen(QPen(line, 1.0))
-        p.drawLine(QPointF(0, h - 0.5), QPointF(w, h - 0.5))
-        p.end()
-
-
-class _MiniMark(QWidget):
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setFixedSize(QSize(28, 28))
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        p = QPainter(self)
-        draw_aether_mark(p, QRectF(1, 1, 26, 26), glow=True, glow_strength=0.7)
-        p.end()

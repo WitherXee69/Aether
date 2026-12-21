@@ -1,5 +1,3 @@
-"""Fonts, palette and application wide QSS for Aether."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -24,9 +22,11 @@ _QSS_VARS = {
     "bg_sidebar": colors.BG_SIDEBAR,
     "bg_secondary": colors.BG_SECONDARY,
     "bg_card": colors.BG_CARD,
-    "cyan": colors.CYAN,
-    "cyan_soft": colors.CYAN_SOFT,
-    "blue": colors.BLUE,
+    "sakura": colors.SAKURA,
+    "sakura_soft": colors.SAKURA_SOFT,
+    "sakura_deep": colors.SAKURA_DEEP,
+    "cyber": colors.CYBER,
+    "cyber_soft": colors.CYBER_SOFT,
     "violet": colors.VIOLET,
     "green": colors.GREEN,
     "amber": colors.AMBER,
@@ -52,10 +52,11 @@ def init_fonts() -> None:
     """Pick the best available families once a QApplication exists."""
     global FONT_BODY, FONT_DISPLAY, FONT_MONO
     FONT_BODY = _first_available(
-        ["Segoe UI", "Inter", "SF Pro Text", "Helvetica Neue", "Arial"], "Arial"
+        ["Segoe UI Variable Text", "Segoe UI", "Inter", "Helvetica Neue", "Arial"], "Arial"
     )
     FONT_DISPLAY = _first_available(
-        ["Segoe UI", "Inter", "SF Pro Display", "Helvetica Neue", "Arial"], FONT_BODY
+        ["Bahnschrift", "Poppins", "Segoe UI Variable Display", "Segoe UI", "Inter"],
+        FONT_BODY,
     )
     FONT_MONO = _first_available(
         ["Cascadia Mono", "Consolas", "JetBrains Mono", "Courier New"], "Courier New"
@@ -81,6 +82,11 @@ def font(
     return f
 
 
+def display_font(pixel_size: float, weight: int = 500, *, spacing: float = 0.0) -> QFont:
+    """Font for large headings, using the display family selected at start-up."""
+    return font(pixel_size, weight, family=FONT_DISPLAY, spacing=spacing)
+
+
 def _build_palette() -> QPalette:
     pal = QPalette()
     pal.setColor(QPalette.ColorRole.Window, QColor(colors.BG_MAIN))
@@ -90,7 +96,7 @@ def _build_palette() -> QPalette:
     pal.setColor(QPalette.ColorRole.Text, QColor(colors.TEXT_PRIMARY))
     pal.setColor(QPalette.ColorRole.Button, QColor(colors.BG_CARD))
     pal.setColor(QPalette.ColorRole.ButtonText, QColor(colors.TEXT_PRIMARY))
-    pal.setColor(QPalette.ColorRole.Highlight, QColor(colors.CYAN))
+    pal.setColor(QPalette.ColorRole.Highlight, QColor(colors.SAKURA))
     pal.setColor(QPalette.ColorRole.HighlightedText, QColor(colors.BG_MAIN))
     pal.setColor(QPalette.ColorRole.ToolTipBase, QColor(colors.BG_SECONDARY))
     pal.setColor(QPalette.ColorRole.ToolTipText, QColor(colors.TEXT_PRIMARY))

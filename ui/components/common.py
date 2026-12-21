@@ -1,5 +1,3 @@
-"""Small shared helpers for composite widgets."""
-
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
@@ -42,6 +40,6 @@ def footnote(text: str) -> QLabel:
 def hairline() -> QWidget:
     line = QWidget()
     line.setFixedHeight(1)
-    line.setStyleSheet("background: rgba(52, 82, 122, 0.45);")
+    line.setStyleSheet("background: rgba(255, 150, 200, 0.22);")
     line.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
     return line

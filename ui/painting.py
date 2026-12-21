@@ -1,6 +1,6 @@
-"""Low level QPainter helpers shared by Aether's custom widgets."""
-
 from __future__ import annotations
+
+import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
@@ -73,6 +73,18 @@ def draw_glow_path(
     painter.restore()
 
 
+def _astral_star_path(radius: float, waist: float = 0.26) -> QPainterPath:
+    """Four-point sparkle with concave sides."""
+    path = QPainterPath()
+    path.moveTo(0.0, -radius)
+    path.quadTo(waist * radius, -waist * radius, radius, 0.0)
+    path.quadTo(waist * radius, waist * radius, 0.0, radius)
+    path.quadTo(-waist * radius, waist * radius, -radius, 0.0)
+    path.quadTo(-waist * radius, -waist * radius, 0.0, -radius)
+    path.closeSubpath()
+    return path
+
+
 def draw_aether_mark(
     painter: QPainter,
     rect: QRectF,
@@ -80,67 +92,140 @@ def draw_aether_mark(
     glow: bool = True,
     glow_strength: float = 1.0,
 ) -> None:
-    """Paint the Aether emblem: two nested chevrons forming a stylised "A"."""
+    """Paint the Aether sigil: a sakura-notched 'A' with an astral spark.
+
+    The mark combines the app's initial with a sakura-petal notch at the apex,
+    a glowing teal spark as the crossbar, and a tilted cyber orbit ring. Below
+    ~30px it simplifies to just the sigil and spark so small badges stay crisp.
+    """
     s = min(rect.width(), rect.height())
     if s <= 1:
         return
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.translate(rect.x() + (rect.width() - s) / 2.0, rect.y() + (rect.height() - s) / 2.0)
+    painter.translate(
+        rect.x() + (rect.width() - s) / 2.0 + s * 0.5,
+        rect.y() + (rect.height() - s) / 2.0 + s * 0.5,
+    )
+    simple = s < 30.0
 
     if glow:
-        halo = QRadialGradient(QPointF(s * 0.5, s * 0.46), s * 0.62)
-        halo.setColorAt(0.0, QColor(0, 200, 255, int(58 * glow_strength)))
-        halo.setColorAt(0.55, QColor(46, 128, 255, int(22 * glow_strength)))
-        halo.setColorAt(1.0, QColor(46, 128, 255, 0))
+        halo = QRadialGradient(QPointF(0.0, -0.02 * s), s * 0.74)
+        halo.setColorAt(0.0, QColor(255, 111, 174, int(100 * glow_strength)))
+        halo.setColorAt(0.48, QColor(174, 88, 224, int(38 * glow_strength)))
+        halo.setColorAt(1.0, QColor(110, 60, 200, 0))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(halo)
-        painter.drawEllipse(QPointF(s * 0.5, s * 0.46), s * 0.62, s * 0.62)
+        painter.drawEllipse(QPointF(0.0, 0.0), s * 0.74, s * 0.74)
 
-    outer = QPainterPath()
-    outer.moveTo(s * 0.16, s * 0.84)
-    outer.lineTo(s * 0.5, s * 0.12)
-    outer.lineTo(s * 0.84, s * 0.84)
-
-    inner = QPainterPath()
-    inner.moveTo(s * 0.325, s * 0.84)
-    inner.lineTo(s * 0.5, s * 0.49)
-    inner.lineTo(s * 0.675, s * 0.84)
-
-    if glow:
+    ring_rx, ring_ry = s * 0.475, s * 0.16
+    tilt = -25.0
+    if not simple:
+        painter.save()
+        painter.rotate(tilt)
+        ring = QRectF(-ring_rx, -ring_ry, ring_rx * 2.0, ring_ry * 2.0)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        for fraction, alpha in ((0.27, 18), (0.19, 36), (0.135, 66)):
-            c = QColor(0, 190, 255, int(alpha * glow_strength))
-            pen = QPen(c, s * fraction, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-            painter.setPen(pen)
-            painter.drawPath(outer)
-            painter.drawPath(inner)
+        painter.setPen(
+            QPen(QColor(95, 231, 224, 102), max(1.0, s * 0.020), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        )
+        painter.drawArc(ring, 20 * 16, 140 * 16)
+        painter.restore()
 
-    grad_outer = QLinearGradient(0, s * 0.1, 0, s * 0.86)
-    grad_outer.setColorAt(0.0, QColor("#A6F3FF"))
-    grad_outer.setColorAt(0.38, QColor("#2FD0FF"))
-    grad_outer.setColorAt(1.0, QColor("#2F78FF"))
+    # ---- 'A' body with a sakura-petal notch at the apex ------------------
+    body = QPainterPath()
+    body.moveTo(0.0, -0.285 * s)
+    body.quadTo(0.028 * s, -0.288 * s, 0.048 * s, -0.36 * s)
+    body.cubicTo(0.085 * s, -0.20 * s, 0.20 * s, 0.08 * s, 0.30 * s, 0.345 * s)
+    body.lineTo(0.195 * s, 0.345 * s)
+    body.cubicTo(0.13 * s, 0.14 * s, 0.05 * s, -0.05 * s, 0.0, -0.175 * s)
+    body.cubicTo(-0.05 * s, -0.05 * s, -0.13 * s, 0.14 * s, -0.195 * s, 0.345 * s)
+    body.lineTo(-0.30 * s, 0.345 * s)
+    body.cubicTo(-0.20 * s, 0.08 * s, -0.085 * s, -0.20 * s, -0.048 * s, -0.36 * s)
+    body.quadTo(-0.028 * s, -0.288 * s, 0.0, -0.285 * s)
+    body.closeSubpath()
+
+    body_grad = QLinearGradient(0.0, -0.36 * s, 0.0, 0.36 * s)
+    body_grad.setColorAt(0.0, QColor("#FFE4F2"))
+    body_grad.setColorAt(0.26, QColor("#FF8DC5"))
+    body_grad.setColorAt(0.58, QColor("#FA5AA2"))
+    body_grad.setColorAt(0.82, QColor("#DA3E91"))
+    body_grad.setColorAt(1.0, QColor("#9C46DC"))
+    painter.setPen(
+        QPen(
+            QColor(255, 240, 248, 116),
+            max(0.75, s * 0.013),
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+            Qt.PenJoinStyle.RoundJoin,
+        )
+    )
+    painter.setBrush(body_grad)
+    painter.drawPath(body)
+
+    if not simple:
+        # Soft inner sheen along each leg.
+        painter.setPen(
+            QPen(QColor(255, 255, 255, 62), max(0.8, s * 0.018), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        )
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for side in (-1.0, 1.0):
+            sheen = QPainterPath()
+            sheen.moveTo(side * 0.035 * s, -0.30 * s)
+            sheen.cubicTo(side * 0.095 * s, -0.11 * s, side * 0.165 * s, 0.10 * s, side * 0.245 * s, 0.30 * s)
+            painter.drawPath(sheen)
+
+    # ---- astral spark crossbar ------------------------------------------
+    cy_star = 0.065 * s
+    cut = _astral_star_path(s * 0.145, 0.26)
+    cut.translate(0.0, cy_star)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor("#190A26"))
+    painter.drawPath(cut)
     painter.setBrush(Qt.BrushStyle.NoBrush)
-    painter.setPen(
-        QPen(grad_outer, s * 0.105, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-    )
-    painter.drawPath(outer)
+    painter.setPen(QPen(QColor(95, 231, 224, 110), max(0.8, s * 0.015)))
+    painter.drawPath(cut)
 
-    grad_inner = QLinearGradient(0, s * 0.48, 0, s * 0.86)
-    grad_inner.setColorAt(0.0, QColor("#D9FAFF"))
-    grad_inner.setColorAt(0.5, QColor("#63DAFF"))
-    grad_inner.setColorAt(1.0, QColor("#3E8EFF"))
-    painter.setPen(
-        QPen(grad_inner, s * 0.085, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-    )
+    inner = _astral_star_path(s * 0.075, 0.24)
+    inner.translate(0.0, cy_star)
+    spark = QRadialGradient(QPointF(-0.012 * s, cy_star - 0.012 * s), s * 0.115)
+    spark.setColorAt(0.0, QColor("#FFFFFF"))
+    spark.setColorAt(0.45, QColor("#BDFBF7"))
+    spark.setColorAt(1.0, QColor("#35C6C2"))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(spark)
     painter.drawPath(inner)
 
-    # crossbar
-    painter.setPen(
-        QPen(QColor(168, 235, 255, 225), s * 0.06, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-    )
-    painter.drawLine(QPointF(s * 0.402, s * 0.705), QPointF(s * 0.598, s * 0.705))
+    # ---- front orbit arc + satellite bead --------------------------------
+    if not simple:
+        painter.save()
+        painter.rotate(tilt)
+        ring = QRectF(-ring_rx, -ring_ry, ring_rx * 2.0, ring_ry * 2.0)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(
+            QPen(QColor(95, 231, 224, 42), max(1.6, s * 0.050), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        )
+        painter.drawArc(ring, 200 * 16, 140 * 16)
+        painter.setPen(
+            QPen(QColor(190, 251, 247, 236), max(1.0, s * 0.022), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        )
+        painter.drawArc(ring, 200 * 16, 140 * 16)
+        painter.restore()
 
+        bx = math.cos(math.radians(-32.0)) * ring_rx
+        by = math.sin(math.radians(-32.0)) * ring_ry
+        rot = math.radians(tilt)
+        gx = bx * math.cos(rot) - by * math.sin(rot)
+        gy = bx * math.sin(rot) + by * math.cos(rot)
+        br = s * 0.033
+        bead = QRadialGradient(QPointF(gx, gy), br * 2.7)
+        bead.setColorAt(0.0, QColor(255, 255, 255, 255))
+        bead.setColorAt(0.38, QColor(120, 240, 235, 225))
+        bead.setColorAt(1.0, QColor(95, 231, 224, 0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(bead)
+        painter.drawEllipse(QPointF(gx, gy), br * 2.7, br * 2.7)
+        painter.setBrush(QColor("#EEFFFD"))
+        painter.drawEllipse(QPointF(gx, gy), br * 0.72, br * 0.72)
     painter.restore()
 
 

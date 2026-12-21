@@ -335,6 +335,76 @@ _ICONS: dict[str, list[tuple]] = {
         ("path", "M2.9 12h18.2"),
         ("path", "M12 2.8c2.4 2.6 3.7 5.7 3.7 9.2S14.4 18.6 12 21.2c-2.4-2.6-3.7-5.7-3.7-9.2S9.6 5.4 12 2.8z"),
     ],
+    "search": [
+        ("circle", 10.8, 10.8, 7.2),
+        ("line", 16.2, 16.2, 21, 21),
+    ],
+    "calendar": [
+        (
+            "path",
+            "M6 5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z",
+        ),
+        ("path", "M8 3.2v3.4M16 3.2v3.4M4 9.6h16"),
+        ("dot", 8.6, 13.4, 0.95),
+        ("dot", 12.0, 13.4, 0.95),
+        ("dot", 15.4, 13.4, 0.95),
+    ],
+    "grid": [
+        (
+            "path",
+            "M5.2 4h3.6A1.2 1.2 0 0 1 10 5.2v3.6a1.2 1.2 0 0 1-1.2 1.2H5.2A1.2 1.2 0 0 1 4 8.8V5.2A1.2 1.2 0 0 1 5.2 4z",
+        ),
+        (
+            "path",
+            "M15.2 4h3.6A1.2 1.2 0 0 1 20 5.2v3.6a1.2 1.2 0 0 1-1.2 1.2h-3.6A1.2 1.2 0 0 1 14 8.8V5.2A1.2 1.2 0 0 1 15.2 4z",
+        ),
+        (
+            "path",
+            "M5.2 14h3.6a1.2 1.2 0 0 1 1.2 1.2v3.6A1.2 1.2 0 0 1 8.8 20H5.2A1.2 1.2 0 0 1 4 18.8v-3.6A1.2 1.2 0 0 1 5.2 14z",
+        ),
+        (
+            "path",
+            "M15.2 14h3.6a1.2 1.2 0 0 1 1.2 1.2v3.6a1.2 1.2 0 0 1-1.2 1.2h-3.6a1.2 1.2 0 0 1-1.2-1.2v-3.6a1.2 1.2 0 0 1 1.2-1.2z",
+        ),
+    ],
+    "link": [
+        ("path", "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"),
+        ("path", "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"),
+    ],
+    "sun": [
+        ("circle", 12, 12, 4.1),
+        ("path", "M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2"),
+        ("path", "M5.35 5.35l1.56 1.56M17.09 17.09l1.56 1.56M18.65 5.35l-1.56 1.56M6.91 17.09l-1.56 1.56"),
+    ],
+    "refresh": [
+        ("path", "M20.5 5.2v5.4h-5.4"),
+        ("path", "M3.5 18.8v-5.4h5.4"),
+        ("path", "M5.1 9.9a7.4 7.4 0 0 1 12.2-3.1l3.2 3.8"),
+        ("path", "M18.9 14.1a7.4 7.4 0 0 1-12.2 3.1l-3.2-3.8"),
+    ],
+    "folder": [
+        (
+            "path",
+            "M3.5 7A2.5 2.5 0 0 1 6 4.5h3.3l2 2.4H18A2.5 2.5 0 0 1 20.5 9.4v7.1A2.5 2.5 0 0 1 18 19H6"
+            "a2.5 2.5 0 0 1-2.5-2.5z",
+        ),
+        ("path", "M3.5 10.3h17"),
+    ],
+    "file": [
+        (
+            "path",
+            "M13.6 3.5H7.4A2.4 2.4 0 0 0 5 5.9v12.2a2.4 2.4 0 0 0 2.4 2.4h9.2a2.4 2.4 0 0 0 2.4-2.4V8.8z",
+        ),
+        ("path", "M13.6 3.5v5.3H19"),
+    ],
+    "cpu": [
+        (
+            "path",
+            "M7.6 5.5h8.8a2.1 2.1 0 0 1 2.1 2.1v8.8a2.1 2.1 0 0 1-2.1 2.1H7.6a2.1 2.1 0 0 1-2.1-2.1V7.6a2.1 2.1 0 0 1 2.1-2.1z",
+        ),
+        ("path", "M9.6 9.6h4.8v4.8H9.6z"),
+        ("path", "M9 3v2.5M15 3v2.5M9 18.5V21M15 18.5V21M3 9h2.5M3 15h2.5M18.5 9H21M18.5 15H21"),
+    ],
 }
 
 # Icons that need filled geometry or multi-colour brand treatment.
@@ -655,8 +725,8 @@ class IconButton(QAbstractButton):
         name: str,
         size: int = 34,
         icon_size: int = 19,
-        color: str | QColor = "#91A4C3",
-        hover_color: str | QColor = "#E8F1FF",
+        color: str | QColor = "#C29DB8",
+        hover_color: str | QColor = "#FFE8F2",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -711,12 +781,12 @@ class IconButton(QAbstractButton):
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         if self._hover > 0.01 or self._pressed:
-            alpha = int((46 if self._pressed else 26) * self._hover)
+            alpha = int((44 if self._pressed else 26) * self._hover)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(120, 180, 255, alpha))
+            p.setBrush(QColor(255, 130, 188, alpha))
             p.drawRoundedRect(r, 10, 10)
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor(140, 195, 255, int(50 * self._hover)), 1))
+            p.setPen(QPen(QColor(255, 170, 212, int(56 * self._hover)), 1))
             p.drawRoundedRect(r, 10, 10)
 
         color = QColor(

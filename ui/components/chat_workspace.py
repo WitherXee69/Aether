@@ -1,13 +1,12 @@
-"""Central workspace: welcome screen, quick actions, conversation and composer."""
-
 from __future__ import annotations
 
 import math
-import time
+from dataclasses import dataclass
 
 from PySide6.QtCore import (
     QEasingCurve,
     QEvent,
+    QObject,
     QPointF,
     QPropertyAnimation,
     QRectF,
@@ -32,6 +31,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractButton,
     QGraphicsOpacityEffect,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -42,360 +42,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.greeting import DEFAULT_COMPANION_NAME, DEFAULT_USER_NAME, companion_beat
+from ui.icons import paint_icon
 from ui.motion import dur, motion
 from ui.painting import clamp, draw_aether_mark, qc
 from ui.styles import colors
-from ui.styles.theme import font
-from .aether_core import AetherCore, CoreState
+from ui.styles.theme import display_font, font
+from .aether_core import CoreState
 from .common import make_label
+from .holo_core import HoloCore
 from .message_composer import MessageComposer
 
 
 # ---------------------------------------------------------------------------
-# Heading pieces
+# Shared helpers
 # ---------------------------------------------------------------------------
-
-
-class GradientHeading(QWidget):
-    """Large display heading filled with a cyan to periwinkle gradient."""
-
-    def __init__(self, text: str, pixel_size: int = 48, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._text = text
-        self._pixel_size = pixel_size
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self._apply_metrics(pixel_size)
-
-    def _apply_metrics(self, pixel_size: int) -> None:
-        self._font = font(pixel_size, 700, family=None, spacing=-0.6)
-        fm = QFontMetricsF(self._font)
-        width = int(fm.horizontalAdvance(self._text) + 14)
-        self.setFixedSize(QSize(width, int(pixel_size * 1.34)))
-
-    def set_pixel_size(self, pixel_size: int) -> None:
-        if pixel_size != self._pixel_size:
-            self._pixel_size = pixel_size
-            self._apply_metrics(pixel_size)
-            self.update()
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-        w, h = float(self.width()), float(self.height())
-        grad = QLinearGradient(0, 0, w, 0)
-        grad.setColorAt(0.0, QColor("#3FDAFF"))
-        grad.setColorAt(0.38, QColor("#5FCBFF"))
-        grad.setColorAt(0.74, QColor("#8FB2FF"))
-        grad.setColorAt(1.0, QColor("#ACA6FF"))
-        p.setFont(self._font)
-        p.setPen(QPen(QBrush(grad), 1.0))
-        p.drawText(QRectF(0, 0, w, h), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._text)
-        p.end()
-
-
-class AccentRule(QWidget):
-    """Thin glowing rule with an angled step beneath the subtitle."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setFixedSize(QSize(236, 12))
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        path = QPainterPath()
-        path.moveTo(2, 4.5)
-        path.lineTo(148, 4.5)
-        path.lineTo(162, 8.5)
-        path.lineTo(230, 8.5)
-        grad = QLinearGradient(2, 0, 230, 0)
-        grad.setColorAt(0.0, QColor(60, 222, 255, 235))
-        grad.setColorAt(0.55, QColor(60, 200, 255, 150))
-        grad.setColorAt(1.0, QColor(60, 200, 255, 0))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor(0, 190, 255, 40), 4.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        p.drawPath(path)
-        p.setPen(QPen(QBrush(grad), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        p.drawPath(path)
-        p.end()
-
-
-# ---------------------------------------------------------------------------
-# Greeting card
-# ---------------------------------------------------------------------------
-
-
-class GreetingCard(QWidget):
-    """Assistant greeting with an avatar badge and message body."""
-
-    LINES = (
-        "Hello, Wither! \u2728",
-        "I'm Aether, your ever-loyal AI companion.",
-        "What would you like to explore today?",
-    )
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._compact = False
-        self.setFixedHeight(170)
-        self.setMinimumWidth(452)
-        self.setMaximumWidth(560)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-
-    def set_compact(self, compact: bool) -> None:
-        compact = bool(compact)
-        if compact == self._compact:
-            return
-        self._compact = compact
-        self.setFixedHeight(162 if compact else 170)
-        self.setMinimumWidth(404 if compact else 452)
-        self.updateGeometry()
-        self.update()
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-        w, h = float(self.width()), float(self.height())
-        compact = self._compact
-
-        # --- avatar badge
-        c = QPointF(33.0 if compact else 37.0, h / 2.0 - 2.0)
-        r = 27.0 if compact else 31.0
-        halo = QRadialGradient(c, r * 1.75)
-        halo.setColorAt(0.0, QColor(0, 200, 255, 70))
-        halo.setColorAt(0.55, QColor(0, 160, 255, 28))
-        halo.setColorAt(1.0, QColor(0, 160, 255, 0))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(halo)
-        p.drawEllipse(c, r * 1.75, r * 1.75)
-
-        ring = QLinearGradient(c.x() - r, c.y() - r, c.x() + r, c.y() + r)
-        ring.setColorAt(0.0, QColor("#66E8FF"))
-        ring.setColorAt(0.55, QColor("#2ABEFF"))
-        ring.setColorAt(1.0, QColor("#3B7BFF"))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor(0, 190, 255, 38), 6.0 if compact else 7.0))
-        p.drawEllipse(c, r - 2.2, r - 2.2)
-        p.setPen(QPen(ring, 2.0 if compact else 2.2))
-        p.drawEllipse(c, r - 1.4, r - 1.4)
-
-        inner = QRadialGradient(QPointF(c.x() - 8, c.y() - 12), r * 1.4)
-        inner.setColorAt(0.0, QColor("#1B355E"))
-        inner.setColorAt(0.6, QColor("#0F2039"))
-        inner.setColorAt(1.0, QColor("#091426"))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(inner)
-        p.drawEllipse(c, r - (4.8 if compact else 5.5), r - (4.8 if compact else 5.5))
-        mark = 33.0 if compact else 38.0
-        draw_aether_mark(p, QRectF(c.x() - mark / 2.0, c.y() - mark / 2.0, mark, mark), glow=False)
-
-        # --- message card
-        if compact:
-            card = QRectF(78, 6, w - 80, h - 12)
-        else:
-            card = QRectF(86, 6, w - 88, h - 12)
-        radius = 17.0 if compact else 18.0
-        fill = QLinearGradient(card.left(), card.top(), card.right(), card.bottom())
-        fill.setColorAt(0.0, QColor(19, 34, 58, 238))
-        fill.setColorAt(0.55, QColor(15, 28, 48, 232))
-        fill.setColorAt(1.0, QColor(13, 24, 42, 232))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(fill)
-        p.drawRoundedRect(card, radius, radius)
-
-        clip = QPainterPath()
-        clip.addRoundedRect(card, radius, radius)
-        p.save()
-        p.setClipPath(clip)
-        corner = QRadialGradient(QPointF(card.left() + 26, card.top() + 8), 170)
-        corner.setColorAt(0.0, QColor(0, 190, 255, 34))
-        corner.setColorAt(1.0, QColor(0, 190, 255, 0))
-        p.setBrush(corner)
-        p.drawRect(card)
-        top_hi = QLinearGradient(card.left(), 0, card.right(), 0)
-        top_hi.setColorAt(0.0, QColor(110, 215, 255, 150))
-        top_hi.setColorAt(0.35, QColor(110, 215, 255, 50))
-        top_hi.setColorAt(1.0, QColor(110, 215, 255, 0))
-        p.setPen(QPen(QBrush(top_hi), 1.2))
-        p.drawLine(QPointF(card.left() + 6, card.top() + 1.0), QPointF(card.right() - 10, card.top() + 1.0))
-        p.restore()
-
-        border = QLinearGradient(card.left(), card.top(), card.right(), card.bottom())
-        border.setColorAt(0.0, QColor(62, 128, 178, 235))
-        border.setColorAt(0.5, QColor(43, 76, 112, 225))
-        border.setColorAt(1.0, QColor(36, 62, 96, 220))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(border, 1.0))
-        p.drawRoundedRect(card, radius, radius)
-
-        # --- header
-        if compact:
-            x = card.left() + 18
-            header_y = card.top() + 15
-            name_font = font(15.0, 700)
-            pill_offset, pill_top, pill_w, pill_h, pill_font = 10, 2, 64, 20, font(11, 600)
-            line_font = font(15.0, 400)
-            line_y = header_y + 30
-            line_step = 24
-            line_width = card.width() - 30
-        else:
-            x = card.left() + 22
-            header_y = card.top() + 18
-            name_font = font(15.5, 700)
-            pill_offset, pill_top, pill_w, pill_h, pill_font = 12, 1, 70, 22, font(11.5, 600)
-            line_font = font(15.5, 400)
-            line_y = header_y + 34
-            line_step = 25
-            line_width = card.width() - 34
-        p.setFont(name_font)
-        p.setPen(QColor("#4FD9FF"))
-        p.drawText(QRectF(x, header_y, 90, 24), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "Aether")
-        name_w = QFontMetricsF(name_font).horizontalAdvance("Aether")
-
-        pill = QRectF(x + name_w + pill_offset, header_y + pill_top, pill_w, pill_h)
-        p.setPen(QPen(QColor(112, 144, 255, 105), 1.0))
-        p.setBrush(QColor(64, 98, 205, 78))
-        p.drawRoundedRect(pill, pill_h / 2.0, pill_h / 2.0)
-        p.setFont(pill_font)
-        p.setPen(QColor("#B4C3FF"))
-        p.drawText(pill, Qt.AlignmentFlag.AlignCenter, "Assistant")
-
-        # --- message lines
-        p.setFont(line_font)
-        p.setPen(QColor("#E3EEFC"))
-        for index, line in enumerate(self.LINES):
-            p.drawText(
-                QRectF(x, line_y + index * line_step, line_width, line_step),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                line,
-            )
-        p.end()
-
-
-# ---------------------------------------------------------------------------
-# Quick actions
-# ---------------------------------------------------------------------------
-
-
-class QuickActionButton(QAbstractButton):
-    """Pill shaped shortcut with tinted icon and hover glow."""
-
-    def __init__(self, key: str, label: str, icon: str, accent: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.key = key
-        self._label = label
-        self._icon = icon
-        self._accent = QColor(accent)
-        self._hover = 0.0
-        self._hovered = False
-        self._compact = False
-        self._padding = 0.0
-        self._icon_size = 0.0
-        self._gap = 0.0
-        self._apply_metrics()
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
-        self.setToolTip(f"Insert a starter prompt: {label}")
-
-        self._anim = QVariantAnimation(self)
-        self._anim.setDuration(160)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._anim.valueChanged.connect(self._on_anim)
-
-    def _apply_metrics(self) -> None:
-        compact = self._compact
-        self._font = font(13.0 if compact else 13.5, 500)
-        text_w = QFontMetricsF(self._font).horizontalAdvance(self._label)
-        self._padding = 15.0 if compact else 19.0
-        self._icon_size = 17.0 if compact else 18.0
-        self._gap = 8.0 if compact else 9.0
-        width = int(self._padding * 2 + self._icon_size + self._gap + text_w + 2)
-        self.setFixedSize(QSize(width, 38 if compact else 42))
-
-    def set_compact(self, compact: bool) -> None:
-        compact = bool(compact)
-        if compact == self._compact:
-            return
-        self._compact = compact
-        self._apply_metrics()
-        self.updateGeometry()
-        self.update()
-
-    def _on_anim(self, value) -> None:
-        self._hover = float(value)
-        self.update()
-
-    def _animate(self, target: float) -> None:
-        self._anim.stop()
-        self._anim.setDuration(dur(160))
-        self._anim.setStartValue(self._hover)
-        self._anim.setEndValue(target)
-        self._anim.start()
-
-    def enterEvent(self, event: QEvent) -> None:  # noqa: N802
-        self._hovered = True
-        self._animate(1.0)
-
-    def leaveEvent(self, event: QEvent) -> None:  # noqa: N802
-        self._hovered = False
-        self._animate(0.0)
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-        w, h = float(self.width()), float(self.height())
-        hover = self._hover
-        pressed = self.isDown()
-        rect = QRectF(1.5, 1.5, w - 3.0, h - 3.0)
-        radius = rect.height() / 2.0
-
-        if hover > 0.01 or pressed:
-            for spread, alpha in ((5.0, 0.06), (2.4, 0.10)):
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(qc(self._accent, alpha * hover * (1.4 if pressed else 1.0)), spread))
-                p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
-
-        fill = QLinearGradient(0, 0, 0, h)
-        top = _mix(QColor(20, 34, 56), QColor(26, 48, 78), hover)
-        bottom = _mix(QColor(14, 25, 42), QColor(18, 36, 62), hover)
-        if pressed:
-            top, bottom = top.darker(112), bottom.darker(112)
-        fill.setColorAt(0.0, top)
-        fill.setColorAt(1.0, bottom)
-        p.setBrush(fill)
-        border_color = _mix(QColor(42, 68, 102), qc(self._accent, 0.72), hover)
-        p.setPen(QPen(border_color, 1.0 + 0.2 * hover))
-        p.drawRoundedRect(rect, radius, radius)
-
-        # top hairline sheen
-        hi = QLinearGradient(rect.left(), 0, rect.right(), 0)
-        hi.setColorAt(0.0, QColor(140, 200, 255, 0))
-        hi.setColorAt(0.4, QColor(140, 200, 255, int(26 + 26 * hover)))
-        hi.setColorAt(1.0, QColor(140, 200, 255, 0))
-        p.setPen(QPen(QBrush(hi), 1.1))
-        p.drawLine(QPointF(rect.left() + 16, rect.top() + 1.0), QPointF(rect.right() - 16, rect.top() + 1.0))
-
-        # icon with faint glow
-        from ui.icons import paint_icon
-
-        icon_rect = QRectF(self._padding, (h - self._icon_size) / 2.0, self._icon_size, self._icon_size)
-        if hover > 0.02:
-            paint_icon(p, self._icon, icon_rect.adjusted(-1.4, -1.4, 1.4, 1.4), qc(self._accent, 0.20 * hover), 3.6)
-        icon_color = _mix(self._accent, QColor("#FFFFFF"), 0.22 * hover)
-        paint_icon(p, self._icon, icon_rect, icon_color, 1.9)
-
-        # label
-        p.setFont(self._font)
-        p.setPen(_mix(QColor("#D3E1F5"), QColor("#FFFFFF"), hover))
-        text_x = self._padding + self._icon_size + self._gap
-        p.drawText(QRectF(text_x, 0, w - text_x - self._padding + 4, h), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._label)
-        p.end()
 
 
 def _mix(a: QColor, b: QColor, t: float) -> QColor:
@@ -408,39 +69,422 @@ def _mix(a: QColor, b: QColor, t: float) -> QColor:
     )
 
 
-QUICK_ACTIONS: list[tuple[str, str, str, str, str]] = [
-    # key, label, icon, accent, starter prompt
-    ("explore_tools", "Explore Tools", "sparkle", "#4FD8FF", "Explore the available tools with me."),
-    ("help_code", "Help with Code", "code", "#5E9DFF", "Help me with a coding problem."),
-    ("remember", "Remember This", "bulb", "#FFC15A", "Remember this for me: "),
-    ("just_chat", "Just Chat", "sparkles", "#A98BFF", "Let's just chat."),
-]
+def _wrapped_lines(text: str, text_font, width: float, max_lines: int) -> list[str]:
+    """Greedy word wrap with a hard line cap and ellipsis on overflow."""
+    fm = QFontMetricsF(text_font)
+    lines: list[str] = []
+    current = ""
+    for word in text.split():
+        candidate = f"{current} {word}".strip()
+        if not current or fm.horizontalAdvance(candidate) <= width:
+            current = candidate
+        else:
+            lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    if len(lines) <= max_lines:
+        return lines
+    kept = lines[:max_lines]
+    overflow = " ".join(lines[max_lines - 1 :])
+    kept[-1] = fm.elidedText(overflow, Qt.TextElideMode.ElideRight, width)
+    return kept
 
 
-class QuickActionsRow(QWidget):
-    """Row of four quick action pills."""
+# ---------------------------------------------------------------------------
+# Heading
+# ---------------------------------------------------------------------------
 
-    actionTriggered = Signal(str)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+class GradientHeading(QWidget):
+    """Large geometric display heading with a white-to-petal-pink sheen."""
+
+    def __init__(self, text: str, pixel_size: int = 50, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._layout = QHBoxLayout(self)
-        self._layout.setContentsMargins(0, 0, 0, 0)
-        self._layout.setSpacing(10)
-        self.buttons: dict[str, QuickActionButton] = {}
-        for key, label, icon, accent, _prompt in QUICK_ACTIONS:
-            button = QuickActionButton(key, label, icon, accent)
-            button.clicked.connect(lambda _checked=False, k=key: self.actionTriggered.emit(k))
-            self.buttons[key] = button
-            self._layout.addWidget(button)
-        self._layout.addStretch(1)
+        self._text = text
+        self._pixel_size = pixel_size
+        self._max_width = 720
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._apply_metrics(pixel_size)
+
+    def _apply_metrics(self, pixel_size: int) -> None:
+        size = int(pixel_size)
+        text_font = display_font(size, 600, spacing=-0.4)
+        fm = QFontMetricsF(text_font)
+        while size > 26 and fm.horizontalAdvance(self._text) + 26 > self._max_width:
+            size -= 1
+            text_font = display_font(size, 600, spacing=-0.4)
+            fm = QFontMetricsF(text_font)
+        self._font = text_font
+        width = min(self._max_width, int(fm.horizontalAdvance(self._text) + 26))
+        self.setFixedSize(QSize(max(220, width), int(pixel_size * 1.34)))
+
+    def set_pixel_size(self, pixel_size: int) -> None:
+        if pixel_size != self._pixel_size:
+            self._pixel_size = pixel_size
+            self._apply_metrics(pixel_size)
+            self.update()
+
+    def set_text(self, text: str, *, max_width: int | None = None) -> None:
+        if max_width is not None:
+            self._max_width = int(max_width)
+        if text != self._text or max_width is not None:
+            self._text = text
+            self._apply_metrics(self._pixel_size)
+            self.update()
+
+    def text(self) -> str:
+        return self._text
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        grad = QLinearGradient(0, 0, w, 0)
+        grad.setColorAt(0.0, QColor("#FFFFFF"))
+        grad.setColorAt(0.48, QColor("#FFE7F1"))
+        grad.setColorAt(1.0, QColor("#FFA8D0"))
+        p.setFont(self._font)
+        p.setPen(QPen(QBrush(grad), 1.0))
+        label = QFontMetricsF(self._font).elidedText(self._text, Qt.TextElideMode.ElideRight, w - 2.0)
+        p.drawText(QRectF(0, 0, w, h), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, label)
+        p.end()
+
+
+class GreetingBeat(QWidget):
+    """Quiet time-of-day status line shown under the welcome hero."""
+
+    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._text = text or companion_beat(DEFAULT_COMPANION_NAME, DEFAULT_USER_NAME)
+        self._compact = False
+        self._font = font(11.8, 500)
+        self.setFixedHeight(20)
+        self.setFixedWidth(520)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def text(self) -> str:
+        return self._text
+
+    def set_text(self, text: str) -> None:
+        text = text or ""
+        if text != self._text:
+            self._text = text
+            self.update()
 
     def set_compact(self, compact: bool) -> None:
-        self._layout.setSpacing(8 if compact else 10)
-        for button in self.buttons.values():
-            button.set_compact(compact)
-        self._layout.invalidate()
-        self.updateGeometry()
+        compact = bool(compact)
+        if compact == self._compact:
+            return
+        self._compact = compact
+        self._font = font(11.2 if compact else 11.8, 500)
+        self.setFixedWidth(500 if compact else 520)
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        cy = h / 2.0
+
+        glow = QRadialGradient(QPointF(7.0, cy), 9.0)
+        glow.setColorAt(0.0, QColor(95, 231, 224, 112))
+        glow.setColorAt(1.0, QColor(95, 231, 224, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(glow)
+        p.drawEllipse(QPointF(7.0, cy), 9.0, 9.0)
+        p.setBrush(QColor("#8FF7F1"))
+        p.drawEllipse(QPointF(7.0, cy), 2.4, 2.4)
+
+        fm = QFontMetricsF(self._font)
+        label = fm.elidedText(self._text, Qt.TextElideMode.ElideRight, max(20.0, w - 22.0))
+        p.setFont(self._font)
+        p.setPen(QColor("#FFC4DE"))
+        p.drawText(
+            QRectF(19.0, 0.0, w - 19.0, h),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            label,
+        )
+        p.end()
+
+
+# ---------------------------------------------------------------------------
+# Suggestion cards
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    key: str
+    title: str
+    icon: str
+    accent: str
+    description: str
+    basis: str
+    prompt: str
+
+
+SUGGESTIONS: tuple[Suggestion, ...] = (
+    Suggestion(
+        key="daily_recap",
+        title="Daily Recap",
+        icon="sun",
+        accent=colors.SAKURA,
+        description="Meetings, replies, and focus blocks wrapped up in one quick summary.",
+        basis="Example \u00b7 daily wrap-up",
+        prompt="Give me a recap of my day.",
+    ),
+    Suggestion(
+        key="weekly_draft",
+        title="Weekly Update Draft",
+        icon="refresh",
+        accent=colors.CYBER,
+        description="Turn your raw notes into a polished Monday update you can review.",
+        basis="Example \u00b7 writing helper",
+        prompt="Draft my weekly update from my notes.",
+    ),
+    Suggestion(
+        key="quick_reminder",
+        title="Quick Reminder",
+        icon="chat",
+        accent=colors.VIOLET,
+        description="Jot a nudge for later, like calling Sarah on Friday afternoon.",
+        basis="Example \u00b7 reminders",
+        prompt="Remind me to call Sarah on Friday.",
+    ),
+    Suggestion(
+        key="focus_time",
+        title="Focus Time",
+        icon="sparkles",
+        accent=colors.AMBER,
+        description="Protect a distraction-free block when you\u2019re at your sharpest.",
+        basis="Example \u00b7 scheduling",
+        prompt="Block 10 AM tomorrow for focus time.",
+    ),
+)
+
+
+class SuggestionCard(QAbstractButton):
+    """Wide glass suggestion card: icon tile on the left, copy on the right."""
+
+    HEIGHT = 146
+    COMPACT_HEIGHT = 136
+
+    def __init__(self, suggestion: Suggestion, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.suggestion = suggestion
+        self._accent = QColor(suggestion.accent)
+        self.setFixedHeight(self.HEIGHT)
+        self.setMinimumWidth(300)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setToolTip(f"Insert prompt: {suggestion.prompt}")
+        self.setAccessibleName(suggestion.title)
+        self._hover = 0.0
+        self._compact = False
+
+        self._title_font = font(15.5, 600)
+        self._desc_font = font(12.3, 400)
+        self._basis_font = font(10.8, 500)
+
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(170)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(self._on_hover_value)
+
+    def _on_hover_value(self, value) -> None:
+        self._hover = float(value)
+        self.update()
+
+    def _animate(self, target: float) -> None:
+        self._anim.stop()
+        self._anim.setDuration(dur(170))
+        self._anim.setStartValue(self._hover)
+        self._anim.setEndValue(target)
+        self._anim.start()
+
+    def enterEvent(self, event: QEvent) -> None:  # noqa: N802
+        self._animate(1.0)
+
+    def leaveEvent(self, event: QEvent) -> None:  # noqa: N802
+        self._animate(0.0)
+
+    def set_compact(self, compact: bool) -> None:
+        compact = bool(compact)
+        if compact == self._compact:
+            return
+        self._compact = compact
+        self._title_font = font(14.5 if compact else 15.5, 600)
+        self._desc_font = font(11.9 if compact else 12.3, 400)
+        self.setFixedHeight(self.COMPACT_HEIGHT if compact else self.HEIGHT)
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        hover = self._hover
+        pressed = self.isDown()
+        accent = self._accent
+        lift = 2.0 * hover
+
+        p.translate(0.0, -lift)
+        rect = QRectF(0.5, 1.5 + lift, w - 1.0, h - 4.0)
+        radius = 20.0
+
+        # Soft sakura lift glow.
+        if hover > 0.01:
+            for width, alpha, grow in ((10.0, 0.055, 2.5), (5.5, 0.09, 1.0)):
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(qc("#FF7FBC", alpha * hover), width))
+                p.drawRoundedRect(rect.adjusted(-grow, -grow, grow, grow), radius + grow, radius + grow)
+
+        top = _mix(QColor(46, 22, 60, 224), QColor(62, 30, 78, 236), hover)
+        mid = _mix(QColor(35, 16, 47, 218), QColor(47, 22, 62, 228), hover)
+        bottom = _mix(QColor(26, 11, 37, 226), QColor(36, 16, 50, 234), hover)
+        if pressed:
+            top, mid, bottom = top.darker(110), mid.darker(110), bottom.darker(110)
+
+        fill = QLinearGradient(rect.left(), rect.top(), rect.right(), rect.bottom())
+        fill.setColorAt(0.0, top)
+        fill.setColorAt(0.48, mid)
+        fill.setColorAt(1.0, bottom)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(fill)
+        p.drawRoundedRect(rect, radius, radius)
+
+        p.save()
+        clip = QPainterPath()
+        clip.addRoundedRect(rect, radius, radius)
+        p.setClipPath(clip)
+
+        # Coloured wash spilling in behind the icon tile.
+        corner = QRadialGradient(QPointF(rect.left() + 40.0, rect.top() + 40.0), rect.width() * 0.55)
+        corner.setColorAt(0.0, QColor(accent.red(), accent.green(), accent.blue(), int(40 + 22 * hover)))
+        corner.setColorAt(0.5, QColor(accent.red(), accent.green(), accent.blue(), int(10 + 8 * hover)))
+        corner.setColorAt(1.0, QColor(accent.red(), accent.green(), accent.blue(), 0))
+        p.setBrush(corner)
+        p.drawRect(rect)
+
+        if hover > 0.01:
+            wash = QLinearGradient(rect.topLeft(), rect.bottomRight())
+            wash.setColorAt(0.0, QColor(255, 170, 210, int(18 * hover)))
+            wash.setColorAt(1.0, QColor(95, 231, 224, int(8 * hover)))
+            p.setBrush(wash)
+            p.drawRect(rect)
+        p.restore()
+
+        border = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        border.setColorAt(0.0, _mix(QColor(255, 190, 224, 88), QColor(255, 206, 232, 162), hover))
+        border.setColorAt(0.5, _mix(QColor(170, 110, 190, 46), QColor(200, 140, 215, 96), hover))
+        border.setColorAt(1.0, _mix(QColor(95, 200, 200, 34), QColor(120, 230, 224, 92), hover))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(border, 1.0 + 0.15 * hover))
+        p.drawRoundedRect(rect, radius, radius)
+
+        # --- icon tile
+        tile = QRectF(18.0, 18.0, 44.0, 44.0)
+        tile_top = _mix(
+            QColor(accent.red(), accent.green(), accent.blue(), 88),
+            QColor(
+                min(255, accent.red() + 28),
+                min(255, accent.green() + 28),
+                min(255, accent.blue() + 28),
+                128,
+            ),
+            hover,
+        )
+        tile_fill = QLinearGradient(tile.topLeft(), tile.bottomRight())
+        tile_fill.setColorAt(0.0, tile_top)
+        tile_fill.setColorAt(1.0, QColor(34, 15, 46, 205))
+        tile_border = _mix(
+            QColor(accent.red(), accent.green(), accent.blue(), 112),
+            QColor(
+                min(255, accent.red() + 40),
+                min(255, accent.green() + 40),
+                min(255, accent.blue() + 40),
+                198,
+            ),
+            hover,
+        )
+        p.setPen(QPen(tile_border, 1.0))
+        p.setBrush(tile_fill)
+        p.drawRoundedRect(tile, 13.0, 13.0)
+
+        icon_size = 20.0
+        icon_color = _mix(accent.lighter(168), QColor("#FFFFFF"), hover * 0.65)
+        paint_icon(
+            p,
+            self.suggestion.icon,
+            QRectF(tile.center().x() - icon_size / 2, tile.center().y() - icon_size / 2, icon_size, icon_size),
+            icon_color,
+            1.8,
+        )
+
+        # --- text column
+        text_x = 77.0
+        text_w = w - text_x - 20.0
+
+        title_font = self._title_font
+        title_fm = QFontMetricsF(title_font)
+        title = title_fm.elidedText(self.suggestion.title, Qt.TextElideMode.ElideRight, text_w)
+        p.setFont(title_font)
+        p.setPen(QColor("#FFF2F8"))
+        p.drawText(
+            QRectF(text_x, 17.0, text_w, 24.0),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            title,
+        )
+
+        desc_font = self._desc_font
+        line_height = 17.8 if self._compact else 18.4
+        lines = _wrapped_lines(self.suggestion.description, desc_font, text_w, 3)
+        p.setFont(desc_font)
+        p.setPen(_mix(QColor("#D6B7CC"), QColor("#F4DDE9"), hover))
+        y = 45.0
+        for line in lines:
+            p.drawText(
+                QRectF(text_x, y, text_w, line_height),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                line,
+            )
+            y += line_height
+
+        # --- footer: hairline, sparkle and basis text
+        rule_y = h - (39.0 if self._compact else 41.0) - lift
+        p.setPen(QPen(QColor(255, 175, 216, int(20 + 16 * hover)), 1.0))
+        p.drawLine(
+            QPointF(rect.left() + text_x, rule_y),
+            QPointF(rect.right() - 20.0, rule_y),
+        )
+
+        footer_top = rule_y + 5.0
+        spark_size = 12.0
+        spark_color = _mix(QColor("#FF9AC7"), QColor("#FFE4F2"), hover)
+        paint_icon(
+            p,
+            "sparkles",
+            QRectF(text_x, footer_top + (h - 20.0 - footer_top) / 2, spark_size, spark_size),
+            spark_color,
+            1.7,
+        )
+        basis_font = self._basis_font
+        fm = QFontMetricsF(basis_font)
+        basis_x = text_x + 18.0
+        basis = fm.elidedText(self.suggestion.basis, Qt.TextElideMode.ElideRight, rect.right() - 20.0 - basis_x)
+        p.setFont(basis_font)
+        p.setPen(_mix(QColor("#BC96B4"), QColor("#FFD5E8"), hover))
+        p.drawText(
+            QRectF(basis_x, footer_top, rect.right() - 20.0 - basis_x, 20.0),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            basis,
+        )
+        p.end()
 
 
 # ---------------------------------------------------------------------------
@@ -449,93 +493,146 @@ class QuickActionsRow(QWidget):
 
 
 class WelcomePage(QWidget):
-    """Hero heading + core visualizer + greeting card + quick actions."""
+    """Greeting hero, holographic core and a 2x2 grid of wide suggestion cards."""
 
-    quickActionTriggered = Signal(str)
+    suggestionTriggered = Signal(str)
+
+    SUBTITLE = (
+        "A local-first assistant that learns how you write, plan, and focus \u2014 "
+        "so you never have to repeat yourself."
+    )
+    MAX_WIDTH = 1040
+    HOLO_SIZE = 196
+    COMPACT_HOLO_SIZE = 176
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._compact = False
+
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         self._outer = outer
-        outer.addSpacing(10)
+
+        outer.addSpacing(30)
         self._top_spacer = outer.itemAt(outer.count() - 1)
 
         hero = QHBoxLayout()
-        hero.setContentsMargins(0, 0, 0, 0)
-        hero.setSpacing(6)
+        hero.setContentsMargins(2, 0, 10, 0)
+        hero.setSpacing(16)
         self._hero = hero
 
         left = QVBoxLayout()
         left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(0)
         self._left = left
-        left.addSpacing(26)
-        self._hero_top_spacer = left.itemAt(left.count() - 1)
-        self.heading = GradientHeading("Good evening.", 48)
+
+        self.eyebrow = QLabel("CYBER SAKURA  \u00b7  PREVIEW BUILD")
+        self.eyebrow.setFont(font(10.0, 700, spacing=1.7))
+        self.eyebrow.setStyleSheet(
+            "QLabel { color: #A9F5F0; background: rgba(95, 231, 224, 0.08);"
+            " border: 1px solid rgba(95, 231, 224, 0.32); border-radius: 11px;"
+            " padding: 4px 12px; }"
+        )
+        self.eyebrow.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.eyebrow.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        left.addWidget(self.eyebrow, 0, Qt.AlignmentFlag.AlignLeft)
+        left.addSpacing(10)
+        self._eyebrow_gap = left.itemAt(left.count() - 1)
+
+        self.heading = GradientHeading("Hey Wither, I\u2019m Aether", 50)
         left.addWidget(self.heading)
-        left.addSpacing(2)
-        self._heading_gap = left.itemAt(left.count() - 1)
-        self.subtitle = make_label("What can I help you with?", font(23, 400, spacing=0.1), QColor("#BCCFE9"))
-        left.addWidget(self.subtitle)
-        left.addSpacing(12)
-        self._rule_gap = left.itemAt(left.count() - 1)
-        left.addWidget(AccentRule())
-        left.addSpacing(38)
-        self._greeting_gap = left.itemAt(left.count() - 1)
-        self.greeting = GreetingCard()
-        left.addWidget(self.greeting)
+        left.addSpacing(6)
+        self._subtitle_gap = left.itemAt(left.count() - 1)
+
+        self.subtitle = QLabel(self.SUBTITLE)
+        self.subtitle.setFont(font(13.2, 400))
+        self.subtitle.setStyleSheet("color: #DABDD0; background: transparent;")
+        self.subtitle.setWordWrap(True)
+        self.subtitle.setFixedWidth(520)
+        self.subtitle.setFixedHeight(44)
+        self.subtitle.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.subtitle.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        left.addWidget(self.subtitle, 0, Qt.AlignmentFlag.AlignLeft)
+        left.addSpacing(6)
+        self._beat_gap = left.itemAt(left.count() - 1)
+
+        self.beat = GreetingBeat()
+        left.addWidget(self.beat, 0, Qt.AlignmentFlag.AlignLeft)
         left.addStretch(1)
+        hero.addLayout(left, 1)
 
-        self._left_holder = QWidget()
-        self._left_holder.setLayout(left)
-        self._left_holder.setMinimumWidth(465)
-        self._left_holder.setMaximumWidth(560)
-        self._left_holder.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
-        hero.addWidget(self._left_holder, 11)
+        self.holo = HoloCore(self.HOLO_SIZE)
+        hero.addWidget(self.holo, 0, Qt.AlignmentFlag.AlignVCenter)
+        outer.addLayout(hero)
 
-        self.core = AetherCore()
-        self.core.setMinimumSize(QSize(280, 260))
-        hero.addWidget(self.core, 10, Qt.AlignmentFlag.AlignVCenter)
-
-        outer.addLayout(hero, 1)
-        outer.addSpacing(14)
-        self._quick_gap = outer.itemAt(outer.count() - 1)
-
-        self.quick_actions = QuickActionsRow()
-        self.quick_actions.actionTriggered.connect(self.quickActionTriggered)
-        outer.addWidget(self.quick_actions)
         outer.addStretch(2)
+        self._upper_stretch = outer.itemAt(outer.count() - 1)
+
+        self.cards: dict[str, SuggestionCard] = {}
+        self.cards_list: list[SuggestionCard] = []
+        self._cards_layout = QGridLayout()
+        self._cards_layout.setContentsMargins(0, 0, 0, 0)
+        self._cards_layout.setHorizontalSpacing(16)
+        self._cards_layout.setVerticalSpacing(16)
+        for index, suggestion in enumerate(SUGGESTIONS):
+            card = SuggestionCard(suggestion)
+            card.clicked.connect(lambda _checked=False, k=suggestion.key: self.suggestionTriggered.emit(k))
+            self.cards[suggestion.key] = card
+            self.cards_list.append(card)
+            self._cards_layout.addWidget(card, index // 2, index % 2)
+        self._cards_layout.setColumnStretch(0, 1)
+        self._cards_layout.setColumnStretch(1, 1)
+        outer.addLayout(self._cards_layout)
+
+        outer.addStretch(3)
+        self._lower_stretch = outer.itemAt(outer.count() - 1)
 
     def set_compact(self, compact: bool) -> None:
-        """Tighten the hero so it still fits on 1280-wide (and shorter) screens."""
         compact = bool(compact)
         if compact == self._compact:
             return
         self._compact = compact
-        self.heading.set_pixel_size(42 if compact else 48)
-        self.subtitle.setFont(font(21 if compact else 23, 400, spacing=0.1))
-        self.greeting.set_compact(compact)
-        self._left_holder.setMinimumWidth(404 if compact else 465)
-        self.core.setMinimumSize(QSize(232, 222) if compact else QSize(280, 260))
-        self.quick_actions.set_compact(compact)
-        self._hero_top_spacer.changeSize(0, 14 if compact else 26)
-        self._heading_gap.changeSize(0, 0 if compact else 2)
-        self._rule_gap.changeSize(0, 9 if compact else 12)
-        self._greeting_gap.changeSize(0, 22 if compact else 38)
-        self._top_spacer.changeSize(0, 6 if compact else 10)
-        self._quick_gap.changeSize(0, 8 if compact else 14)
+        self.heading.set_pixel_size(41 if compact else 50)
+        self.subtitle.setFont(font(12.7 if compact else 13.2, 400))
+        self.subtitle.setFixedWidth(500 if compact else 520)
+        self.subtitle.setFixedHeight(40 if compact else 44)
+        self._top_spacer.changeSize(0, 16 if compact else 30)
+        self._eyebrow_gap.changeSize(0, 7 if compact else 10)
+        self._subtitle_gap.changeSize(0, 4 if compact else 6)
+        self._beat_gap.changeSize(0, 4 if compact else 6)
+        self._upper_stretch.changeSize(0, 1 if compact else 2)
+        self._lower_stretch.changeSize(0, 2 if compact else 3)
+        self._cards_layout.setHorizontalSpacing(12 if compact else 16)
+        self._cards_layout.setVerticalSpacing(12 if compact else 16)
+        self.holo.set_core_size(self.COMPACT_HOLO_SIZE if compact else self.HOLO_SIZE)
+        self.beat.set_compact(compact)
+        self.heading.set_text(self.heading.text(), max_width=560 if compact else 640)
+        for card in self.cards_list:
+            card.set_compact(compact)
+        self._left.invalidate()
+        self._hero.invalidate()
+        self._outer.invalidate()
+        self.updateGeometry()
+
+    def set_profile(self, companion_name: str, user_name: str) -> None:
+        companion = " ".join(str(companion_name or "").split()) or DEFAULT_COMPANION_NAME
+        user = " ".join(str(user_name or "").split()) or DEFAULT_USER_NAME
+        self.heading.set_text(
+            f"Hey {user}, I\u2019m {companion}",
+            max_width=560 if self._compact else 640,
+        )
+        self.beat.set_text(companion_beat(companion, user))
+        self.holo.set_companion_name(companion)
         self._left.invalidate()
         self._hero.invalidate()
         self._outer.invalidate()
         self.updateGeometry()
 
     def starter_prompt(self, key: str) -> tuple[str, str]:
-        for action_key, label, _icon, _accent, prompt in QUICK_ACTIONS:
-            if action_key == key:
-                return label, prompt
+        for suggestion in SUGGESTIONS:
+            if suggestion.key == key:
+                return suggestion.title, suggestion.prompt
         return "", ""
 
 
@@ -545,25 +642,27 @@ class WelcomePage(QWidget):
 
 
 class _Bubble(QLabel):
-    """Message bubble with rounded styling."""
+    """Message bubble in the same sakura-glass language as the cards."""
 
     def __init__(self, text: str, *, user: bool, parent: QWidget | None = None) -> None:
         super().__init__(text, parent)
         self.setWordWrap(True)
         self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.setFont(font(14.5, 400))
+        natural = int(QFontMetricsF(self.font()).horizontalAdvance(text) + 44)
+        self.setMinimumWidth(max(96, min(620, natural)))
         self.setMaximumWidth(620)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         if user:
             self.setStyleSheet(
-                "QLabel { color: #ECF5FF; background: rgba(34, 104, 196, 0.32);"
-                " border: 1px solid rgba(72, 178, 255, 0.55); border-radius: 17px;"
+                "QLabel { color: #FFF1F8; background: rgba(255, 111, 174, 0.20);"
+                " border: 1px solid rgba(255, 160, 205, 0.50); border-radius: 18px;"
                 " padding: 11px 16px; }"
             )
         else:
             self.setStyleSheet(
-                "QLabel { color: #C6D6EE; background: rgba(0, 200, 255, 0.05);"
-                " border: 1px solid rgba(78, 140, 200, 0.45); border-radius: 17px;"
+                "QLabel { color: #EAD6E2; background: rgba(255, 255, 255, 0.055);"
+                " border: 1px solid rgba(255, 150, 200, 0.20); border-radius: 18px;"
                 " padding: 12px 16px; }"
             )
 
@@ -607,7 +706,7 @@ class _NoticeBubble(QWidget):
         self.setFixedSize(width, height)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.setToolTip("Placeholder state — no conversation engine is attached")
+        self.setToolTip("Placeholder state \u2014 no conversation engine is attached")
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
@@ -615,29 +714,29 @@ class _NoticeBubble(QWidget):
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         w, h = float(self.width()), float(self.height())
         rect = QRectF(0.5, 0.5, w - 1.0, h - 1.0)
-        radius = 16.0
+        radius = 18.0
 
         fill = QLinearGradient(0, 0, 0, h)
-        fill.setColorAt(0.0, QColor(18, 32, 54, 236))
-        fill.setColorAt(1.0, QColor(13, 24, 41, 230))
-        p.setPen(QPen(QColor(72, 112, 160, 140), 1.0))
+        fill.setColorAt(0.0, QColor(44, 20, 58, 230))
+        fill.setColorAt(1.0, QColor(25, 11, 37, 232))
+        p.setPen(QPen(QColor(255, 150, 200, 72), 1.0))
         p.setBrush(fill)
         p.drawRoundedRect(rect, radius, radius)
 
-        # Aether badge
+        # Aether sigil badge.
         c = QPointF(self._pad_x + self._badge / 2.0, self._pad_y + self._badge / 2.0)
         r = self._badge / 2.0
-        grad = QRadialGradient(QPointF(c.x() - 4, c.y() - 5), r * 1.7)
-        grad.setColorAt(0.0, QColor("#1D3D6A"))
-        grad.setColorAt(1.0, QColor("#0A1629"))
-        p.setPen(QPen(QColor(0, 190, 255, 165), 1.2))
+        grad = QRadialGradient(QPointF(c.x() - 4, c.y() - 5), r * 1.8)
+        grad.setColorAt(0.0, QColor("#63274F"))
+        grad.setColorAt(1.0, QColor("#261031"))
+        p.setPen(QPen(QColor(255, 180, 215, 120), 1.1))
         p.setBrush(grad)
         p.drawEllipse(c, r - 1.0, r - 1.0)
-        draw_aether_mark(p, QRectF(c.x() - 8.5, c.y() - 8.5, 17, 17), glow=False)
+        draw_aether_mark(p, QRectF(c.x() - 9.0, c.y() - 9.0, 18, 18), glow=False)
 
-        # Message
+        # Message.
         p.setFont(self._font)
-        p.setPen(QColor("#AEC2DF"))
+        p.setPen(QColor("#D9BCCE"))
         tx = self._pad_x + self._badge + self._gap
         p.drawText(
             QRectF(tx, self._pad_y, self._text_w, self._text_h + 4),
@@ -654,7 +753,7 @@ class ConversationPage(QWidget):
 
     NOTICE_TEXT = (
         "Conversation engine not connected. This preview build records your message in the "
-        "interface only — no AI response was generated and nothing was sent anywhere."
+        "interface only \u2014 no AI response was generated and nothing was sent anywhere."
     )
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -665,35 +764,36 @@ class ConversationPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        outer.addSpacing(14)
+        outer.addSpacing(26)
 
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(12)
 
+        self.holo = HoloCore(84)
+        header.addWidget(self.holo, 0, Qt.AlignmentFlag.AlignVCenter)
+
         title_col = QVBoxLayout()
         title_col.setContentsMargins(0, 0, 0, 0)
-        title_col.setSpacing(2)
-        title = make_label("Conversation", font(25, 700, spacing=-0.2), QColor("#DCEBFF"))
+        title_col.setSpacing(4)
+        title_col.addStretch(1)
+        title = make_label("Conversation", display_font(28, 600, spacing=-0.2), QColor("#FFF1F8"))
         title_col.addWidget(title)
-        self.subtitle = make_label("Preview session · local interface only", font(12.5, 500), QColor(colors.TEXT_SECONDARY))
+        self.subtitle = make_label(
+            "Preview session \u00b7 local interface only",
+            font(12.5, 500),
+            QColor(colors.TEXT_SECONDARY),
+        )
         title_col.addWidget(self.subtitle)
-        title_col.addSpacing(8)
-        button_row = QHBoxLayout()
-        button_row.setContentsMargins(0, 0, 0, 0)
+        title_col.addStretch(1)
+        header.addLayout(title_col, 1)
+
         self.new_chat_button = QPushButton("+  New chat")
         self.new_chat_button.setObjectName("ghostButton")
         self.new_chat_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.new_chat_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.new_chat_button.clicked.connect(self.newChatRequested)
-        button_row.addWidget(self.new_chat_button)
-        button_row.addStretch(1)
-        title_col.addLayout(button_row)
-        title_col.addStretch(1)
-        header.addLayout(title_col, 1)
-
-        self.core = AetherCore(compact=True)
-        header.addWidget(self.core, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+        header.addWidget(self.new_chat_button, 0, Qt.AlignmentFlag.AlignVCenter)
         outer.addLayout(header)
 
         self.scroll = QScrollArea()
@@ -706,11 +806,15 @@ class ConversationPage(QWidget):
         self._container = QWidget()
         self._container.setStyleSheet("background: transparent;")
         self._messages = QVBoxLayout(self._container)
-        self._messages.setContentsMargins(2, 10, 10, 10)
-        self._messages.setSpacing(10)
+        self._messages.setContentsMargins(2, 18, 10, 10)
+        self._messages.setSpacing(12)
         self._messages.addStretch(1)
         self.scroll.setWidget(self._container)
         outer.addWidget(self.scroll, 1)
+
+    def set_profile(self, companion_name: str, _user_name: str = "") -> None:
+        companion = " ".join(str(companion_name or "").split()) or DEFAULT_COMPANION_NAME
+        self.subtitle.setText(f"Preview session with {companion} \u00b7 local interface only")
 
     def message_count(self) -> int:
         return self._message_count
@@ -772,25 +876,52 @@ class ConversationPage(QWidget):
 # ---------------------------------------------------------------------------
 
 
+class _CoreStateRelay(QObject):
+    """Tiny state holder kept for callers that listen to ``workspace.core``."""
+
+    stateChanged = Signal(str)
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self.state = CoreState.IDLE
+
+    def set_state(self, state: CoreState | str) -> None:
+        try:
+            resolved = state if isinstance(state, CoreState) else CoreState(str(state).lower())
+        except ValueError:
+            raise ValueError(f"Unknown Aether Core state: {state!r}") from None
+        self.state = resolved
+        self.stateChanged.emit(resolved.value)
+
+
 class ChatWorkspace(QWidget):
     """Owns the welcome / conversation stack and the shared composer."""
 
     messageSubmitted = Signal(str)
     attachmentRequested = Signal()
+    foldersRequested = Signal()
     microphoneRequested = Signal()
+    modelSelectorRequested = Signal()
     quickActionTriggered = Signal(str)
     typingStarted = Signal()
     composerFocusChanged = Signal(bool)
     newChatRequested = Signal()
+    webSearchToggled = Signal(bool)
+    researchToggled = Signal(bool)
+    connectAppRequested = Signal()
+
+    MAX_CONTENT_WIDTH = 1040
+    COMPOSER_WIDTH = 850
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._in_conversation = False
         self._compact: bool | None = None
+        self.core = _CoreStateRelay(self)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(34, 4, 22, 14)
-        layout.setSpacing(4)
+        layout.setContentsMargins(32, 0, 32, 26)
+        layout.setSpacing(0)
         self._layout = layout
 
         self.stack = QStackedWidget()
@@ -800,56 +931,81 @@ class ChatWorkspace(QWidget):
         self.stack.addWidget(self.welcome)
         self.stack.addWidget(self.conversation)
         layout.addWidget(self.stack, 1)
+        layout.addSpacing(10)
+        self._composer_gap = layout.itemAt(layout.count() - 1)
 
         self.composer = MessageComposer()
-        layout.addWidget(self.composer)
-        layout.addSpacing(6)
+        # Compatibility alias: the composer's toolbar replaces the old chip row.
+        self.chips = self.composer.toolbar
+        layout.addWidget(self.composer, 0, Qt.AlignmentFlag.AlignHCenter)
 
         # Wiring
-        self.welcome.quickActionTriggered.connect(self._on_quick_action)
-        self.welcome.core.stateChanged.connect(self._mirror_state)
+        self.core.stateChanged.connect(self._apply_core_state)
+        self.welcome.suggestionTriggered.connect(self._on_quick_action)
         self.composer.messageSubmitted.connect(self.messageSubmitted)
         self.composer.attachmentRequested.connect(self.attachmentRequested)
+        self.composer.foldersRequested.connect(self.foldersRequested)
+        self.composer.webSearchToggled.connect(self.webSearchToggled)
+        self.composer.researchToggled.connect(self.researchToggled)
+        self.composer.connectAppRequested.connect(self.connectAppRequested)
+        self.composer.modelSelectorRequested.connect(self.modelSelectorRequested)
         self.composer.microphoneRequested.connect(self.microphoneRequested)
         self.composer.typingStarted.connect(self.typingStarted)
+        self.composer.typingPulsed.connect(self._on_typing_pulse)
         self.composer.focusChanged.connect(self.composerFocusChanged)
         self.conversation.newChatRequested.connect(self.newChatRequested)
 
-    # ------------------------------------------------------------------ pages
+    # ------------------------------------------------------------------ layout
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._relayout()
+
+    def _relayout(self) -> None:
+        width = max(1, self.width())
+        side = max(20 if self._compact else 28, (width - self.MAX_CONTENT_WIDTH) // 2)
+        self._layout.setContentsMargins(side, 0, side, 16 if self._compact else 26)
+        composer_width = min(self.COMPOSER_WIDTH, max(360, width - 2 * side))
+        self.composer.setFixedWidth(composer_width)
+        self._layout.invalidate()
 
     def set_compact(self, compact: bool) -> None:
-        """Adapt margins and the welcome hero to narrower windows."""
+        """Adapt margins, typography and cards to narrower windows."""
         compact = bool(compact)
         if compact == self._compact:
             return
         self._compact = compact
-        if compact:
-            self._layout.setContentsMargins(24, 2, 12, 8)
-        else:
-            self._layout.setContentsMargins(34, 4, 22, 14)
         self.welcome.set_compact(compact)
-        self._layout.invalidate()
+        self._relayout()
         self.updateGeometry()
+
+    def set_profile(self, companion_name: str, user_name: str) -> None:
+        """Apply the companion and user names to greetings and captions."""
+        self.welcome.set_profile(companion_name, user_name)
+        self.conversation.holo.set_companion_name(companion_name)
+        self.conversation.set_profile(companion_name, user_name)
+        self.composer.set_companion_name(companion_name)
+
+    # ------------------------------------------------------------------ pages
 
     def _on_quick_action(self, key: str) -> None:
         self.quickActionTriggered.emit(key)
 
-    def _mirror_state(self, state: str) -> None:
-        """Keep the compact conversation core in sync with the main core."""
-        compact_state = self.conversation.core.state.value
-        if compact_state != state:
-            self.conversation.core.set_state(state)
-
     def set_core_state(self, state: CoreState | str) -> None:
-        self.welcome.core.set_state(state)
-        self.conversation.core.set_state(state)
+        self.core.set_state(state)
 
     def core_state(self) -> CoreState:
-        return self.welcome.core.state
+        return self.core.state
 
-    @property
-    def core(self) -> AetherCore:
-        return self.welcome.core
+    def _apply_core_state(self, state: str) -> None:
+        self.welcome.holo.set_state(state)
+        self.conversation.holo.set_state(state)
+
+    def active_holo(self) -> HoloCore:
+        return self.conversation.holo if self._in_conversation else self.welcome.holo
+
+    def _on_typing_pulse(self) -> None:
+        self.active_holo().pulse(0.55)
 
     def in_conversation(self) -> bool:
         return self._in_conversation
@@ -894,6 +1050,7 @@ class ChatWorkspace(QWidget):
     def add_assistant_message(self, text: str) -> None:
         """Display a reply supplied by a future backend through ``responseReady``."""
         self.enter_conversation()
+        self.conversation.holo.pulse(0.9)
         self.conversation.add_assistant_message(text)
 
     def show_placeholder_notice(self) -> None:
@@ -907,7 +1064,7 @@ class ChatWorkspace(QWidget):
     # ---------------------------------------------------------------- helpers
 
     def insert_prompt(self, text: str) -> None:
-        """If a conversation is open, return to the welcome composer first."""
+        """Replace the draft with a starter prompt and focus the input."""
         self.composer.insert_text(text)
 
     def show_welcome(self) -> None:

@@ -1,5 +1,3 @@
-"""Secondary pages: Tools, Memory, Permissions and Settings placeholders."""
-
 from __future__ import annotations
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
@@ -34,23 +32,23 @@ class GlassPanel(QWidget):
         rect = QRectF(0.5, 0.5, w - 1.0, h - 1.0)
         radius = 18.0
         fill = QLinearGradient(0, 0, 0, h)
-        fill.setColorAt(0.0, QColor(18, 31, 52, 228))
-        fill.setColorAt(1.0, QColor(12, 22, 38, 224))
+        fill.setColorAt(0.0, QColor(46, 22, 60, 224))
+        fill.setColorAt(1.0, QColor(24, 10, 36, 230))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(fill)
         p.drawRoundedRect(rect, radius, radius)
 
         hi = QLinearGradient(rect.left(), 0, rect.right(), 0)
-        hi.setColorAt(0.0, QColor(110, 200, 255, 0))
-        hi.setColorAt(0.25, QColor(110, 200, 255, 42))
-        hi.setColorAt(0.7, QColor(110, 200, 255, 10))
-        hi.setColorAt(1.0, QColor(110, 200, 255, 0))
+        hi.setColorAt(0.0, QColor(255, 214, 234, 0))
+        hi.setColorAt(0.25, QColor(255, 214, 234, 50))
+        hi.setColorAt(0.7, QColor(200, 246, 242, 14))
+        hi.setColorAt(1.0, QColor(200, 246, 242, 0))
         p.setPen(QPen(hi, 1.2))
         p.drawLine(QPointF(rect.left() + 14, 1.1), QPointF(rect.right() - 14, 1.1))
 
         border = QLinearGradient(0, 0, 0, h)
-        border.setColorAt(0.0, QColor(46, 78, 118, 235))
-        border.setColorAt(1.0, QColor(30, 52, 84, 215))
+        border.setColorAt(0.0, QColor(255, 150, 200, 110))
+        border.setColorAt(1.0, QColor(95, 210, 208, 62))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(border, 1.0))
         p.drawRoundedRect(rect, radius, radius)
@@ -82,12 +80,12 @@ class _IconTile(QWidget):
 
         tile = QRectF(8, 8, w - 16, h - 16)
         fill = QLinearGradient(tile.left(), tile.top(), tile.right(), tile.bottom())
-        fill.setColorAt(0.0, qc(self._accent, 0.22))
-        fill.setColorAt(1.0, QColor(16, 30, 52, 235))
+        fill.setColorAt(0.0, qc(self._accent, 0.26))
+        fill.setColorAt(1.0, QColor(32, 14, 45, 235))
         p.setBrush(fill)
-        p.setPen(QPen(qc(self._accent, 0.62), 1.2))
+        p.setPen(QPen(qc(self._accent, 0.46), 1.2))
         p.drawRoundedRect(tile, 18, 18)
-        paint_icon(p, self._icon, tile.adjusted(15, 15, -15, -15), self._accent.lighter(118), 1.85)
+        paint_icon(p, self._icon, tile.adjusted(15, 15, -15, -15), self._accent.lighter(122), 1.85)
         p.end()
 
 
@@ -158,9 +156,9 @@ class ToggleSwitch(QAbstractButton):
         rect = QRectF(1, (h - 22) / 2, w - 2, 22)
         pos = clamp(self._pos)
 
-        off_fill = QColor("#152238")
-        on_a = QColor("#00B7F0")
-        on_b = QColor("#3B7BFF")
+        off_fill = QColor("#2A1538")
+        on_a = QColor("#FF6FAE")
+        on_b = QColor("#D6478F")
         track_top = QColor(
             int(off_fill.red() + (on_a.red() - off_fill.red()) * pos),
             int(off_fill.green() + (on_a.green() - off_fill.green()) * pos),
@@ -172,7 +170,7 @@ class ToggleSwitch(QAbstractButton):
             int((off_fill.blue() + 4) + (on_b.blue() - off_fill.blue() - 4) * pos),
         )
         if pos > 0.02:
-            p.setPen(QPen(qc("#2BC8FF", 0.16 * pos * (1.3 if self._hovered else 1.0)), 5.0))
+            p.setPen(QPen(qc("#FF7FBC", 0.20 * pos * (1.3 if self._hovered else 1.0)), 5.0))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 11, 11)
 
@@ -180,7 +178,7 @@ class ToggleSwitch(QAbstractButton):
         grad.setColorAt(0.0, track_top)
         grad.setColorAt(1.0, track_bottom)
         p.setBrush(grad)
-        border = _lerp_color(QColor(46, 74, 110), QColor(120, 226, 255), pos)
+        border = _lerp_color(QColor(84, 46, 100), QColor(255, 200, 228), pos)
         p.setPen(QPen(border, 1.0))
         p.drawRoundedRect(rect, 11, 11)
 
@@ -189,13 +187,13 @@ class ToggleSwitch(QAbstractButton):
         c = QPointF(x, rect.center().y())
         if pos > 0.05:
             glow = QRadialGradient(c, 14)
-            glow.setColorAt(0.0, QColor(160, 235, 255, int(110 * pos)))
-            glow.setColorAt(1.0, QColor(160, 235, 255, 0))
+            glow.setColorAt(0.0, QColor(255, 196, 224, int(120 * pos)))
+            glow.setColorAt(1.0, QColor(255, 196, 224, 0))
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(glow)
             p.drawEllipse(c, 14, 14)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#F4FAFF") if pos > 0.5 else QColor("#B9C9E0"))
+        p.setBrush(QColor("#FFF4FA") if pos > 0.5 else QColor("#C9AEC6"))
         p.drawEllipse(c, knob_r, knob_r)
         p.end()
 
@@ -233,7 +231,7 @@ class PlaceholderPage(QWidget):
         eyebrow: str,
         title: str,
         description: str,
-        accent: str = colors.CYAN,
+        accent: str = colors.CYBER,
         badge: str | None = None,
         footnote_text: str | None = None,
         extra: QWidget | None = None,
@@ -242,8 +240,8 @@ class PlaceholderPage(QWidget):
         super().__init__(parent)
         self._accent = accent
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(36, 22, 26, 18)
-        outer.setSpacing(14)
+        outer.setContentsMargins(44, 34, 44, 24)
+        outer.setSpacing(16)
 
         panel = GlassPanel()
         panel_layout = QHBoxLayout(panel)
@@ -305,7 +303,7 @@ def build_tools_page() -> PlaceholderPage:
             "Tool integrations are not part of this preview. When Aether's tool engine "
             "arrives, connected tools, their inputs and their results will be managed here."
         ),
-        accent=colors.CYAN,
+        accent=colors.CYBER,
         badge="Coming soon",
         footnote_text="Reserved for the future Aether tool engine — nothing is executed from this page.",
     )
@@ -361,7 +359,7 @@ def build_settings_page() -> PlaceholderPage:
             "Interface preferences for this preview build. Turning animations off keeps every "
             "component fully usable while removing motion and the live core animation."
         ),
-        accent=colors.CYAN,
+        accent=colors.SAKURA,
         badge="Preview preferences",
         footnote_text="More settings will appear here as Aether gains additional capabilities.",
         extra=row,

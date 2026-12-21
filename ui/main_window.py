@@ -1,5 +1,3 @@
-"""Main application window for Project Aether."""
-
 from __future__ import annotations
 
 from PySide6.QtCore import (
@@ -33,7 +31,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.backend import AetherBackend
+from ui.controller import AetherController
+from ui.greeting import DEFAULT_COMPANION_NAME, names_from_profile
 from version import __version__
 from .components.aether_core import CoreState
 from .components.chat_workspace import ChatWorkspace
@@ -43,18 +42,16 @@ from .components.pages import (
     build_settings_page,
     build_tools_page,
 )
-from .components.right_panel import RightPanel
 from .components.sidebar import Sidebar
 from .components.top_bar import TopBar
 from .components.window_shell import WindowShell
 from .icons import paint_icon
 from .motion import dur, motion
 from .painting import qc
-from .styles import colors
 from .styles.theme import font
 
 WINDOW_MARGIN = 10
-WINDOW_RADIUS = 18.0
+WINDOW_RADIUS = 20.0
 TARGET_SIZE = (1536, 960)
 MINIMUM_SIZE = (1220, 800)
 COMPACT_BREAKPOINT = 1400
@@ -135,7 +132,7 @@ class Toast(QWidget):
             return
         origin = self._anchor.mapTo(parent, QPoint(0, 0))
         x = origin.x() + (self._anchor.width() - self.width()) // 2
-        y = origin.y() + self._anchor.height() - 100
+        y = origin.y() + self._anchor.height() - self.height() - 176
         x = max(10, min(parent.width() - self.width() - 10, x))
         y = max(10, min(parent.height() - self.height() - 10, y))
         self.move(x, y)
@@ -149,34 +146,40 @@ class Toast(QWidget):
         rect = QRectF(1.0, 1.0, w - 2.0, h - 2.0)
         radius = rect.height() / 2.0
 
-        p.setPen(QPen(QColor(40, 150, 235, 40), 6.0))
+        p.setPen(QPen(QColor(255, 111, 174, 54), 7.0))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(rect.adjusted(1.5, 1.5, -1.5, -1.5), radius, radius)
 
-        fill = QColor(12, 24, 42, 244)
+        fill = QColor(32, 14, 44, 246)
         p.setBrush(fill)
-        p.setPen(QPen(QColor(50, 170, 240, 165), 1.1))
+        p.setPen(QPen(QColor(255, 172, 214, 126), 1.1))
         p.drawRoundedRect(rect, radius, radius)
 
         c = QPointF(26.0, h / 2.0)
         halo = QRadialGradient(c, 16)
-        halo.setColorAt(0.0, QColor(0, 200, 255, 60))
-        halo.setColorAt(1.0, QColor(0, 200, 255, 0))
+        halo.setColorAt(0.0, QColor(95, 231, 224, 70))
+        halo.setColorAt(1.0, QColor(95, 231, 224, 0))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(halo)
         p.drawEllipse(c, 16, 16)
-        paint_icon(p, "info", QRectF(17, h / 2.0 - 9, 18, 18), QColor(colors.CYAN_SOFT), 1.9)
+        paint_icon(p, "info", QRectF(17, h / 2.0 - 9, 18, 18), QColor("#A9F5F0"), 1.9)
 
         p.setFont(font(13, 500))
-        p.setPen(QColor("#E0EDFC"))
+        p.setPen(QColor("#FFF1F8"))
         p.drawText(QRectF(44, 0, w - 44 - 16, h), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._text)
         p.end()
 
 
 class MainWindow(QWidget):
-    """Frameless, three-section Aether workstation window."""
+    """Frameless Aether window: icon rail, canvas and anchored composer."""
 
-    def __init__(self, backend: AetherBackend | None = None, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        controller: AetherController | None = None,
+        parent: QWidget | None = None,
+        *,
+        profile: dict | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Aether")
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
@@ -184,7 +187,8 @@ class MainWindow(QWidget):
         self.setMouseTracking(True)
         self.setMinimumSize(*MINIMUM_SIZE)
 
-        self.backend = backend or AetherBackend(self)
+        self.controller = controller or AetherController(parent=self)
+        self.profile: dict | None = dict(profile) if isinstance(profile, dict) else None
         self._core_state = CoreState.IDLE
         self._intro_played = False
         self._compact_mode: bool | None = None
@@ -196,6 +200,8 @@ class MainWindow(QWidget):
 
         self._build_ui()
         self._connect_signals()
+        if self.profile is not None:
+            self.apply_profile(self.profile)
         self._sync_window_state()
         self._initial_geometry()
 
@@ -221,17 +227,14 @@ class MainWindow(QWidget):
         shell_layout.addWidget(self.sidebar)
 
         right = QWidget()
-        right.setStyleSheet("background: transparent;")
+        right.setObjectName("mainPane")
+        right.setStyleSheet("QWidget#mainPane { background: transparent; }")
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(0)
 
         self.top_bar = TopBar()
         right_layout.addWidget(self.top_bar)
-
-        body = QHBoxLayout()
-        body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(0)
 
         self.pages = QStackedWidget()
         self.pages.setStyleSheet("QStackedWidget { background: transparent; }")
@@ -246,12 +249,8 @@ class MainWindow(QWidget):
         }
         for page in self._page_widgets.values():
             self.pages.addWidget(page)
-        body.addWidget(self.pages, 1)
 
-        self.right_panel = RightPanel()
-        body.addWidget(self.right_panel)
-
-        right_layout.addLayout(body, 1)
+        right_layout.addWidget(self.pages, 1)
         shell_layout.addWidget(right, 1)
 
         self.toast = Toast(self.shell)
@@ -265,32 +264,50 @@ class MainWindow(QWidget):
         # Sidebar
         self.sidebar.navigationChanged.connect(self._on_navigation)
         self.sidebar.profileClicked.connect(lambda: self._toast("Profile switching isn't available in this preview."))
-        self.sidebar.infoClicked.connect(
-            lambda: self._toast(f"Aether v{__version__} · UI preview · backend not connected.")
-        )
+        self.sidebar.infoClicked.connect(self._on_info_clicked)
 
         # Workspace & composer
         ws = self.workspace
         ws.messageSubmitted.connect(self._on_message_submitted)
-        ws.attachmentRequested.connect(lambda: self._toast("Attachments aren't connected in this preview."))
+        ws.attachmentRequested.connect(lambda: self._toast("File attachments aren't connected in this preview."))
+        ws.foldersRequested.connect(lambda: self._toast("Folder context isn't connected in this preview."))
+        ws.modelSelectorRequested.connect(
+            lambda: self._toast("Model switching isn't connected yet \u2014 Sakura-1 is a preview label.")
+        )
         ws.microphoneRequested.connect(lambda: self._toast("Voice input isn't connected in this preview."))
         ws.quickActionTriggered.connect(self._on_quick_action)
         ws.typingStarted.connect(self._on_typing)
         ws.composerFocusChanged.connect(self._on_composer_focus)
         ws.newChatRequested.connect(self._on_new_chat)
         ws.core.stateChanged.connect(self._on_core_state_changed)
+        ws.connectAppRequested.connect(lambda: self._toast("App connections aren't available in this preview."))
 
-        # Right panel
-        rp = self.right_panel
-        rp.activityRequested.connect(lambda: self._toast("The system monitor isn't connected in this preview."))
-        rp.notificationsRequested.connect(lambda: self._toast("No new notifications."))
-        rp.moreRequested.connect(lambda: self._toast("More options are coming in a future update."))
-        rp.viewAllRequested.connect(lambda: self._toast("The full activity log isn't available in this preview."))
-
-        # Global preferences & backend hooks
+        # Global preferences & controller hooks
         motion.enabledChanged.connect(self._on_motion_changed)
-        self.backend.statusChanged.connect(self.top_bar.set_status)
-        self.backend.responseReady.connect(self._on_backend_response)
+        self.controller.statusChanged.connect(self.top_bar.set_status)
+        self.controller.responseReady.connect(self._on_controller_response)
+        self.controller.coreStateChanged.connect(self._on_controller_core_state)
+        self.controller.profileChanged.connect(self._on_controller_profile_changed)
+        self.controller.profileSaved.connect(self._on_controller_profile_saved)
+
+    def apply_profile(self, profile: dict | None) -> None:
+        if not isinstance(profile, dict):
+            return
+        self.profile = dict(profile)
+        companion_name, user_name = names_from_profile(self.profile)
+        self.setWindowTitle(companion_name)
+        self.sidebar.set_companion_name(companion_name)
+        self.workspace.set_profile(companion_name, user_name)
+
+    def _on_controller_profile_changed(self, profile: dict) -> None:
+        if isinstance(profile, dict):
+            self.apply_profile(profile)
+
+    def _on_controller_profile_saved(self, ok: bool, message: str) -> None:
+        if message:
+            self.top_bar.set_status(message)
+            if not ok:
+                self._toast(message)
 
     def _initial_geometry(self) -> None:
         screen = QGuiApplication.primaryScreen()
@@ -310,14 +327,11 @@ class MainWindow(QWidget):
             )
 
     def _apply_responsive(self, width: int) -> None:
-        """Switch side panels and the welcome hero between full and compact density."""
-        if not hasattr(self, "right_panel"):
-            return
+        """Switch the welcome hero and cards between full and compact density."""
         compact = width < COMPACT_BREAKPOINT
         if compact == self._compact_mode:
             return
         self._compact_mode = compact
-        self.right_panel.set_compact(compact)
         self.workspace.set_compact(compact)
 
     def is_compact_layout(self) -> bool:
@@ -372,8 +386,8 @@ class MainWindow(QWidget):
         """Public control over the Aether Core visual state.
 
         Accepts a :class:`CoreState` or one of ``"idle"``, ``"listening"``,
-        ``"thinking"`` or ``"executing"``.  External controllers (or a future
-        backend) can call this directly; it mirrors the state onto both the
+        ``"thinking"`` or ``"executing"``.  The controller can also drive this
+        through ``coreStateChanged``; it mirrors the state onto both the
         welcome core and the compact conversation core.
         """
         try:
@@ -401,22 +415,32 @@ class MainWindow(QWidget):
     def _on_message_submitted(self, text: str) -> None:
         self._core_reset_timer.stop()
         self.workspace.add_user_message(text)
-        handled = self.backend.submit_message(text)
         self.set_core_state(CoreState.THINKING)
+        try:
+            handled = bool(self.controller.submit_message(text))
+        except Exception:  # noqa: BLE001
+            handled = False
+            self.top_bar.set_status("Backend failed to accept the message.")
         if handled:
             # A real engine accepted the message; it replies asynchronously
-            # through ``backend.responseReady``.
+            # through ``controller.responseReady``.
             return
         # Without an attached conversation engine, show an honest notice and a
         # short "thinking" beat, then return to idle.  No reply is fabricated.
         self.workspace.show_placeholder_notice()
         self._core_reset_timer.start(1400)
 
-    def _on_backend_response(self, text: str) -> None:
-        """Render a reply emitted by a future conversation engine."""
+    def _on_controller_response(self, text: str) -> None:
+        """Render a reply emitted by the backend engine."""
         self._core_reset_timer.stop()
         self.workspace.add_assistant_message(text)
         self._set_core_state(CoreState.IDLE)
+
+    def _on_controller_core_state(self, state: str) -> None:
+        try:
+            self.set_core_state(state)
+        except ValueError:
+            return
 
     def _on_think_finished(self) -> None:
         if self._core_state == CoreState.THINKING:
@@ -441,7 +465,7 @@ class MainWindow(QWidget):
         _label, prompt = self.workspace.welcome.starter_prompt(key)
         if not prompt:
             return
-        self.backend.submit_quick_action(key)
+        self.controller.submit_quick_action(key)
         self.workspace.insert_prompt(prompt)
 
     def _on_new_chat(self) -> None:
@@ -479,6 +503,28 @@ class MainWindow(QWidget):
         if event.type() == QEvent.Type.WindowStateChange:
             self._sync_window_state()
         super().changeEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        """Soft sakura halo in the transparent margin around the rounded shell."""
+        margin = self.root_layout.contentsMargins().left()
+        if margin <= 0:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(margin, margin, self.width() - 2 * margin, self.height() - 2 * margin)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for spread, alpha in ((16.0, 5), (10.0, 9), (5.0, 17)):
+            p.setPen(
+                QPen(
+                    QColor(255, 111, 174, alpha),
+                    spread,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                    Qt.PenJoinStyle.RoundJoin,
+                )
+            )
+            p.drawRoundedRect(rect, WINDOW_RADIUS, WINDOW_RADIUS)
+        p.end()
 
     def _edges_at(self, pos: QPoint) -> Qt.Edge | None:
         if self.isMaximized():
@@ -545,14 +591,10 @@ class MainWindow(QWidget):
             QTimer.singleShot(0, self._release_auto_focus)
 
     def _play_intro(self) -> None:
-        """Staggered fade-in for the right panel cards."""
+        """Staggered fade-in for the welcome suggestion cards."""
         if not motion.enabled:
             return
-        cards = (
-            self.right_panel.system_card,
-            self.right_panel.services_card,
-            self.right_panel.activity_card,
-        )
+        cards = tuple(self.workspace.welcome.cards_list)
         for index, card in enumerate(cards):
             effect = QGraphicsOpacityEffect(card)
             effect.setOpacity(0.0)
@@ -572,4 +614,10 @@ class MainWindow(QWidget):
             QTimer.singleShot(140 + index * 110, lambda a=anim: a.start())
 
     def _toast(self, text: str) -> None:
-        self.toast.show_message(text, self.workspace.stack)
+        self.toast.show_message(text, self.workspace)
+
+    def _on_info_clicked(self) -> None:
+        companion, _user_name = names_from_profile(self.profile) if self.profile is not None else (DEFAULT_COMPANION_NAME, "")
+        connected = self.controller.is_connected()
+        state = "backend attached" if connected else "backend not connected"
+        self._toast(f"{companion} v{__version__} \u00b7 UI preview \u00b7 {state}.")
