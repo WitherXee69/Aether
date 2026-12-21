@@ -1,18 +1,11 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QRadialGradient
-from PySide6.QtWidgets import (
-    QAbstractButton,
-    QHBoxLayout,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPen, QRadialGradient
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from ui.icons import paint_icon
-from ui.motion import dur, motion
-from ui.painting import clamp, qc
+from ui.painting import qc
 from ui.styles import colors
 from ui.styles.theme import font
 from .common import make_label
@@ -89,138 +82,6 @@ class _IconTile(QWidget):
         p.end()
 
 
-def _lerp_color(a: QColor, b: QColor, t: float) -> QColor:
-    t = clamp(t)
-    return QColor(
-        int(a.red() + (b.red() - a.red()) * t),
-        int(a.green() + (b.green() - a.green()) * t),
-        int(a.blue() + (b.blue() - a.blue()) * t),
-        int(a.alpha() + (b.alpha() - a.alpha()) * t),
-    )
-
-
-class ToggleSwitch(QAbstractButton):
-    """iOS-style animated toggle."""
-
-    def __init__(self, checked: bool = True, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setCheckable(True)
-        self.setChecked(checked)
-        self._pos = 1.0 if checked else 0.0
-        self.setFixedSize(48, 26)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
-        self._hovered = False
-        self._anim = QVariantAnimation(self)
-        self._anim.setDuration(180)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._anim.valueChanged.connect(self._on_anim)
-        self.toggled.connect(self._on_toggled)
-
-    def _on_anim(self, value) -> None:
-        self._pos = float(value)
-        self.update()
-
-    def _on_toggled(self, checked: bool) -> None:
-        self._anim.stop()
-        ms = dur(180)
-        self._anim.setDuration(ms)
-        if ms == 0:
-            self._pos = 1.0 if checked else 0.0
-            self.update()
-            return
-        self._anim.setStartValue(self._pos)
-        self._anim.setEndValue(1.0 if checked else 0.0)
-        self._anim.start()
-
-    def sync(self, checked: bool) -> None:
-        """Reflect an external state change without re-emitting ``toggled``."""
-        self.blockSignals(True)
-        self.setChecked(checked)
-        self.blockSignals(False)
-        self._on_toggled(checked)
-
-    def enterEvent(self, event: QEvent) -> None:  # noqa: N802
-        self._hovered = True
-        self.update()
-
-    def leaveEvent(self, event: QEvent) -> None:  # noqa: N802
-        self._hovered = False
-        self.update()
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        w, h = float(self.width()), float(self.height())
-        rect = QRectF(1, (h - 22) / 2, w - 2, 22)
-        pos = clamp(self._pos)
-
-        off_fill = QColor("#2A1538")
-        on_a = QColor("#FF6FAE")
-        on_b = QColor("#D6478F")
-        track_top = QColor(
-            int(off_fill.red() + (on_a.red() - off_fill.red()) * pos),
-            int(off_fill.green() + (on_a.green() - off_fill.green()) * pos),
-            int(off_fill.blue() + (on_a.blue() - off_fill.blue()) * pos),
-        )
-        track_bottom = QColor(
-            int(off_fill.red() + (on_b.red() - off_fill.red()) * pos),
-            int((off_fill.green() + 8) + (on_b.green() - off_fill.green() - 8) * pos),
-            int((off_fill.blue() + 4) + (on_b.blue() - off_fill.blue() - 4) * pos),
-        )
-        if pos > 0.02:
-            p.setPen(QPen(qc("#FF7FBC", 0.20 * pos * (1.3 if self._hovered else 1.0)), 5.0))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 11, 11)
-
-        grad = QLinearGradient(rect.left(), rect.top(), rect.right(), rect.bottom())
-        grad.setColorAt(0.0, track_top)
-        grad.setColorAt(1.0, track_bottom)
-        p.setBrush(grad)
-        border = _lerp_color(QColor(84, 46, 100), QColor(255, 200, 228), pos)
-        p.setPen(QPen(border, 1.0))
-        p.drawRoundedRect(rect, 11, 11)
-
-        knob_r = 8.0
-        x = rect.left() + 11.0 + (rect.width() - 22.0) * pos
-        c = QPointF(x, rect.center().y())
-        if pos > 0.05:
-            glow = QRadialGradient(c, 14)
-            glow.setColorAt(0.0, QColor(255, 196, 224, int(120 * pos)))
-            glow.setColorAt(1.0, QColor(255, 196, 224, 0))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(glow)
-            p.drawEllipse(c, 14, 14)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#FFF4FA") if pos > 0.5 else QColor("#C9AEC6"))
-        p.drawEllipse(c, knob_r, knob_r)
-        p.end()
-
-
-class SettingRow(QWidget):
-    """Label + description + toggle switch."""
-
-    toggled = Signal(bool)
-
-    def __init__(self, title: str, description: str, checked: bool = True, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(16)
-
-        texts = QVBoxLayout()
-        texts.setContentsMargins(0, 0, 0, 0)
-        texts.setSpacing(3)
-        texts.addWidget(make_label(title, font(14.5, 600), colors.TEXT_PRIMARY))
-        texts.addWidget(make_label(description, font(12.5, 400), colors.TEXT_SECONDARY, wrap=True))
-        layout.addLayout(texts, 1)
-
-        self.switch = ToggleSwitch(checked)
-        self.switch.toggled.connect(self.toggled)
-        layout.addWidget(self.switch, 0, Qt.AlignmentFlag.AlignVCenter)
-
-
 class PlaceholderPage(QWidget):
     """Clean 'not connected yet' page for a future Aether module."""
 
@@ -256,16 +117,17 @@ class PlaceholderPage(QWidget):
         texts.setSpacing(0)
         texts.addWidget(make_label(eyebrow.upper(), font(11, 700, spacing=2.2), accent))
         texts.addSpacing(6)
-        texts.addWidget(make_label(title, object_name="pageTitle", text_font=font(30, 700, spacing=-0.3)))
+        title_label = make_label(title, object_name="pageTitle", text_font=font(30, 700, spacing=-0.3))
+        title_label.ensurePolished()
+        title_metrics = QFontMetricsF(title_label.font())
+        title_label.setFixedHeight(int(title_metrics.height() + 0.999) + 8)
+        texts.addWidget(title_label, 0, Qt.AlignmentFlag.AlignLeft)
         texts.addSpacing(8)
         desc = make_label(description, font(14.5, 400), colors.TEXT_SECONDARY, wrap=True)
         desc.setMaximumWidth(620)
-        desc.setStyleSheet(f"color: {colors.TEXT_SECONDARY}; background: transparent;")
         texts.addWidget(desc)
         texts.addSpacing(16)
         if badge:
-            from PySide6.QtWidgets import QLabel
-
             row = QHBoxLayout()
             row.setContentsMargins(0, 0, 0, 0)
             badge_label = QLabel(badge)
@@ -337,35 +199,3 @@ def build_permissions_page() -> PlaceholderPage:
         badge="No pending requests",
         footnote_text="Reserved for the future Aether permissions engine.",
     )
-
-
-def build_settings_page() -> PlaceholderPage:
-    row = SettingRow(
-        "Interface animations",
-        "Enable or disable motion across the interface — hovering, card transitions and the Aether Core.",
-        checked=motion.enabled,
-    )
-
-    def _apply(enabled: bool) -> None:
-        motion.enabled = enabled
-
-    row.toggled.connect(_apply)
-    motion.enabledChanged.connect(lambda enabled: _sync_switch(row, enabled))
-    return PlaceholderPage(
-        icon="settings",
-        eyebrow="Preferences",
-        title="Settings",
-        description=(
-            "Interface preferences for this preview build. Turning animations off keeps every "
-            "component fully usable while removing motion and the live core animation."
-        ),
-        accent=colors.SAKURA,
-        badge="Preview preferences",
-        footnote_text="More settings will appear here as Aether gains additional capabilities.",
-        extra=row,
-    )
-
-
-def _sync_switch(row: SettingRow, enabled: bool) -> None:
-    if row.switch.isChecked() != enabled:
-        row.switch.sync(enabled)

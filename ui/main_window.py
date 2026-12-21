@@ -39,9 +39,9 @@ from .components.chat_workspace import ChatWorkspace
 from .components.pages import (
     build_memory_page,
     build_permissions_page,
-    build_settings_page,
     build_tools_page,
 )
+from .components.settings_page import SettingsPage
 from .components.sidebar import Sidebar
 from .components.top_bar import TopBar
 from .components.window_shell import WindowShell
@@ -240,12 +240,13 @@ class MainWindow(QWidget):
         self.pages.setStyleSheet("QStackedWidget { background: transparent; }")
 
         self.workspace = ChatWorkspace()
+        self.settings_page = SettingsPage(controller=self.controller, profile=self.profile)
         self._page_widgets: dict[str, QWidget] = {
             "chat": self.workspace,
             "tools": build_tools_page(),
             "memory": build_memory_page(),
             "permissions": build_permissions_page(),
-            "settings": build_settings_page(),
+            "settings": self.settings_page,
         }
         for page in self._page_widgets.values():
             self.pages.addWidget(page)
@@ -298,6 +299,7 @@ class MainWindow(QWidget):
         self.setWindowTitle(companion_name)
         self.sidebar.set_companion_name(companion_name)
         self.workspace.set_profile(companion_name, user_name)
+        self.settings_page.set_profile(self.profile)
 
     def _on_controller_profile_changed(self, profile: dict) -> None:
         if isinstance(profile, dict):

@@ -46,12 +46,12 @@ The tables below describe the engine contract. `AetherController` forwards every
 
 | Method | When Aether calls it | Expected behaviour |
 | --- | --- | --- |
-| `is_connected() -> bool` | Splash footer, wizard summary, info toast | Return `True` only when your engine is actually attached. Used for labels, never to fake data. |
-| `get_profile() -> dict` | Once at startup, before the splash opens | Return the saved profile dict (§4.1). Empty `{}` or missing keys are treated as first-run defaults. Must be fast and non-blocking. |
-| `get_providers() -> list[dict]` | When the wizard builds its provider step | Return the provider catalog the UI may offer (§4.2). Must be fast and non-blocking. |
-| `save_profile(profile: dict) -> None` | After the first-run wizard finishes | Persist the profile and provider config, including the API key on first run (§4.3). Emit `profileChanged` with the canonical stored profile (key removed/blank) and `profileSaved(ok, message)`. |
+| `is_connected() -> bool` | Splash footer, wizard summary, Settings status labels, info toast | Return `True` only when your engine is actually attached. Used for labels, never to fake data. |
+| `get_profile() -> dict` | At startup before the splash, and when the Settings page builds its summary | Return the saved profile dict (§4.1). Empty `{}` or missing keys are treated as first-run defaults. Must be fast and non-blocking. |
+| `get_providers() -> list[dict]` | When the wizard builds its provider step and when Settings builds the API-key connector cards | Return the provider catalog the UI may offer (§4.2). Must be fast and non-blocking. |
+| `save_profile(profile: dict) -> None` | After the first-run wizard finishes, or when the user clicks **Save connector** in Settings | Persist the profile and provider config, including the API key on first run or from the Settings editor (§4.3). Emit `profileChanged` with the canonical stored profile (key removed/blank) and `profileSaved(ok, message)`. |
 | `start_boot() -> None` | Splash becomes visible (~60 ms after show) | Begin startup checks and emit the boot signals in §2.2. Return quickly; do work asynchronously. |
-| `test_provider(provider_id: str, config: dict) -> None` | User clicks **Test connection** in the wizard | Probe the provider through your own client, then emit `providerTestFinished(provider_id, ok, message)` exactly once. |
+| `test_provider(provider_id: str, config: dict) -> None` | User clicks **Test connection** in the wizard or in Settings → API key connector | Probe the provider through your own client, then emit `providerTestFinished(provider_id, ok, message)` exactly once. |
 | `submit_message(text: str) -> bool` | User sends a chat message | Return `True` only if accepted (reply later via `responseReady`). Return `False` to let the UI show the honest "not connected" notice. |
 | `submit_quick_action(key: str) -> None` | User clicks a welcome suggestion card | Optional hook to pre-warm a handler. The UI still inserts the starter prompt into the composer; the user presses Send. |
 | `shutdown() -> None` | App is about to quit | Stop threads, close sockets/DB handles. Keep it fast and exception-safe. |
@@ -63,10 +63,10 @@ The tables below describe the engine contract. `AetherController` forwards every
 | `bootStarted()` | — | Splash | Boot checks began. |
 | `bootStep(key, label, state, detail)` | `str, str, str, str` | Splash checklist | Update one startup check (§4.4). |
 | `bootFinished(ok, summary)` | `bool, str` | Splash | Finish the boot sequence; `summary` becomes the status line. |
-| `profileChanged(profile)` | `dict` | Main window | Stored profile changed (canonical names/provider). UI re-renders names and greeting. Do not include the API key. |
-| `providersChanged(providers)` | `list[dict]` | Onboarding wizard | Provider catalog changed; UI rebuilds the provider selector. Same item shape as `get_providers()`. |
-| `profileSaved(ok, message)` | `bool, str` | Main window top bar/toast | Acknowledge `save_profile`. `message` is shown as status; failures also surface as a toast. Keep it short. |
-| `providerTestFinished(provider_id, ok, message)` | `str, bool, str` | Onboarding wizard | Result of a connection test. `provider_id` must match the tested provider. |
+| `profileChanged(profile)` | `dict` | Main window, Settings | Stored profile changed (canonical names/provider). UI re-renders names, greeting, Settings profile/network rows and active provider badge. Do not include the API key. |
+| `providersChanged(providers)` | `list[dict]` | Onboarding wizard, Settings | Provider catalog changed; UI rebuilds the provider selector and Settings connector cards. Same item shape as `get_providers()`. |
+| `profileSaved(ok, message)` | `bool, str` | Main window top bar/toast, Settings editor | Acknowledge `save_profile`. `message` is shown as status; failures also surface as a toast. Keep it short. |
+| `providerTestFinished(provider_id, ok, message)` | `str, bool, str` | Onboarding wizard, Settings editor | Result of a connection test. `provider_id` must match the tested provider. |
 | `statusChanged(text)` | `str` | Main window top bar | Quiet status update; safe to emit anytime. |
 | `responseReady(text)` | `str` | Main window transcript | Assistant reply for an accepted message. |
 | `coreStateChanged(state)` | `str` | Main window core | Ask the UI to show `"idle"`, `"listening"`, `"thinking"`, or `"executing"`. Invalid values are ignored. |
@@ -210,12 +210,43 @@ Return `False` (or raise, though raising is not recommended) when no conversatio
 | `quick_reminder` | `Remind me to call Sarah on Friday.` |
 | `focus_time` | `Block 10 AM tomorrow for focus time.` |
 
+### 4.7 Settings surface contract
+
+`SettingsPage` (`ui/components/settings_page.py`) is the page opened from the main sidebar's Settings button. It has a left tab rail and needs **no additional engine methods or signals beyond §2**. Everything it displays or submits is derived from the profile dict (§4.1), provider catalog (§4.2), provider config (§4.3) and the existing controller sockets.
+
+| Tab key | Visible tab | Contents | Data source | Engine interaction |
+| --- | --- | --- | --- | --- |
+| `preferences` | Preferences | Interface animations toggle; companion profile summary rows (companion, user, profile source) | `ui.motion.motion.enabled` (UI-only); `profile["companion_name"]`, `profile["user_name"]`; `is_connected()` for the profile-source label | None. Motion is an in-session UI preference and is never sent to the engine or stored in the profile. |
+| `network` | Network | Read-only connection status rows: Engine, Routing, Active provider, Model, Base URL; policy note | `is_connected()`; `profile["provider"]` (`label`, `model`, `base_url`); Routing is the fixed label `Controller → backend engine` | None. Network transport, proxies and endpoints are owned by your engine. The UI never opens connections itself. |
+| `api_keys` | API key connector | Provider catalog cards; **Edit** opens an inline editor (API key, Base URL, Model) with **Test connection** and **Save connector**; bottom status line | `get_providers()` / `providersChanged`; active card comes from `profile["provider"]["id"]` | `test_provider(provider_id, config)` and `save_profile(profile)`; results arrive through `providerTestFinished`, `profileChanged` and `profileSaved`. |
+
+Behaviour details:
+
+- **Provider cards** use the §4.2 catalog shape: `label`, `hint`, optional `model` / `base_url`, and an "API key required" / "No API key required" note from `requires_key`. The card whose `id` equals `profile["provider"]["id"]` is marked `ACTIVE`. Items without an `id` are ignored and duplicate ids keep the first. If the catalog is empty, the tab shows a "No providers offered" notice instead of cards.
+- **Opening the editor** for a provider pre-fills `base_url` and `model` from the active profile provider when the ids match, otherwise from the catalog defaults. The API-key field is always cleared on open and never pre-filled. When `requires_key` is `false`, the key field is disabled and the submitted `api_key` is `""`.
+- **Test connection** sends the provider id and a §4.3 config object to `controller.test_provider`:
+
+  ```json
+  {
+    "id": "openai",
+    "label": "OpenAI",
+    "api_key": "sk-...",
+    "base_url": "https://api.openai.com/v1",
+    "model": "gpt-4o-mini"
+  }
+  ```
+
+  `providerTestFinished(provider_id, ok, message)` updates the editor status. Results for a different `provider_id` are ignored, and the editor shows `No response from the backend engine.` after an 8-second watchdog. Testing does not save the profile.
+- **Save connector** copies the current profile, replaces `profile["provider"]` with the same config object, clears the API-key field in the UI, and calls `controller.save_profile(profile)`. The engine should persist the API key securely, then emit `profileChanged` with the canonical profile (provider without `api_key`) and `profileSaved(ok, message)` with a short status. `profileChanged` refreshes the active card, Preferences summary and Network rows; `profileSaved` is shown in the editor status. MainWindow also surfaces `profileSaved` messages in the top bar and failures as a toast.
+- **Live updates**: `providersChanged(providers)` rebuilds the cards and closes the editor if the provider being edited was removed. `profileChanged(profile)` re-renders the active provider badge and summary rows. `is_connected()` is read when the page or profile refreshes, so an engine can return `True` once it is genuinely attached.
+- **No persistence in the UI**: the API key exists only in the editor field and the in-memory `save_profile` call. The Settings page never writes keys or profile data to disk. With the shipped preview `Engine`, saving a connector emits `profileSaved(False, "Preview mode · setup kept for this session only; no backend persisted it.")` and the change lasts for the current session only.
+
 ## 5. Threading and lifetime
 
 - Construct the engine and controller on the main thread in `main.py`. Qt queues signals to the splash, wizard and main window on the main thread automatically.
 - You may emit signals from worker threads as long as they are emitted through your engine `QObject`; `AetherController` forwards them and queued connections handle the hop to the UI thread. Never touch widgets from your threads.
 - Keep every method non-blocking (`get_profile`, `get_providers`, `save_profile`, `start_boot`, `test_provider`, `submit_message`, `submit_quick_action`). Use `QTimer.singleShot`, `QThreadPool`, `QThread`, asyncio bridges or `qasync` as you prefer; the UI only reacts to methods' return values and signals.
-- `test_provider` results must carry the provider id the wizard currently shows; stale results for another provider are ignored. The wizard times out a test after 8 seconds.
+- `test_provider` results must carry the provider id the requesting surface currently shows; stale results for another provider are ignored. Both the first-run wizard and Settings → API key connector time out a test after 8 seconds.
 - `shutdown()` is called from `QApplication.aboutToQuit` through `controller.shutdown()`; stop threads and close resources there.
 - `AetherController` catches failures from `get_profile`, `get_providers`, `save_profile`, `test_provider`, `start_boot`, `submit_message`, `submit_quick_action`, `is_connected` and `shutdown`, turning them into safe defaults or honest failure signals. Keeping overrides exception-safe is still expected.
 
@@ -223,7 +254,8 @@ Return `False` (or raise, though raising is not recommended) when no conversatio
 
 - UI widgets talk only to `AetherController`; they never import `core.engine` and never access `controller.engine` directly.
 - Names, greeting text and time-of-day line are rendered locally by `ui/greeting.py`. The heading, sidebar wordmark, composer placeholder, window title and holo core caption follow `companion_name` / `user_name` from the profile dict.
-- Interface motion is a UI-only, in-session preference (Settings → Interface animations). It is not persisted or included in the profile dict.
+- Interface motion is a UI-only, in-session preference (Settings → Preferences → Interface animations). It is not persisted or included in the profile dict.
+- Settings → Network is a read-only view over `is_connected()` and the stored provider config; network/proxy configuration belongs in your engine. Settings → API key connector uses the same provider catalog and config shapes as the onboarding wizard (§4.7) and sends API keys in memory only.
 - The composer's Connect, Attachments, Model selector and microphone buttons remain preview-only placeholders.
 - The preview engine (`Engine`) returns an in-memory default profile, a built-in sample provider catalog, `offline` boot steps, failed provider tests, and `submit_message() -> False`. It is used whenever `AetherController` is created without an injected engine (for example `MainWindow()` in isolated UI tests).
 
@@ -365,5 +397,7 @@ controller = AetherController(engine=engine, parent=app)
 - `ui/splash.py` — boot checklist UI, watchdog and connection label (controller-only).
 - `ui/onboarding.py` — four-step wizard, provider catalog consumption, connection test UI (controller-only).
 - `ui/main_window.py` — controller signal wiring, profile rendering, chat/quick action dispatch (controller-only).
+- `ui/components/pages.py` — Tools, Memory and Permissions placeholder pages.
+- `ui/components/settings_page.py` — Settings sidebar tabs (Preferences, Network, API key connector), provider catalog cards and connector editor (§4.7).
 - `ui/components/chat_workspace.py` — greeting hero, suggestion cards, transcript, composer.
 - `ui/components/message_composer.py` — composer placeholder derived from companion name.
