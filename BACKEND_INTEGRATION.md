@@ -9,38 +9,31 @@ main.py (composition root)
   └─ ui/                      SplashScreen, OnboardingWindow, MainWindow (controller-only)
 ```
 
-- **Engine** (`core/engine.py`, `Engine`) owns everything real: profile/provider state, API clients, model calls, API-key storage, memory, history and personality modules. The shipped `Engine` is a preview engine: it keeps setup in memory for the session only, returns an offline boot sequence, fails connection tests honestly, and `submit_message()` returns `False`. It never fakes success.
-- **Controller** (`ui/controller/aether_controller.py`, `AetherController`) is the single seam. It owns a reference to the engine (`controller.engine`), exposes the methods the UI calls, forwards engine signals to the UI, and catches engine exceptions so a failure becomes an honest status rather than a crash. UI widgets only ever receive the controller.
+- **Engine** (`core/engine.py`, `Engine`) owns everything real: profile/provider state, API clients, model calls, API-key storage, memory, history and personality modules. It is a plain Python object with no Qt imports, no `QObject` inheritance and no signals. Methods return plain data or `(ok, message)` results. The shipped `Engine` is a preview engine: it keeps setup in memory for the session only, returns an offline boot plan, fails connection tests honestly, and `submit_message()` returns `False`. It never fakes success.
+- **Controller** (`ui/controller/aether_controller.py`, `AetherController`) is the single seam and the only Qt object in the backend link. It owns a reference to the engine (`controller.engine`), calls engine methods, turns their return values into Qt signals on the Qt event loop, and catches engine exceptions so a failure becomes an honest status rather than a crash. UI widgets only ever receive the controller.
 - **Composition root** (`main.py`) creates the `QApplication`, the engine, and the controller, then injects the controller into the splash, wizard and main window. No UI widget imports `core.engine`.
 
-The controller stays thin on purpose. Put real backend work inside your `Engine` implementation (you can split it into handlers/engine modules under `core/` later); keep the controller focused on wiring the UI to that engine.
+The controller stays thin on purpose. Put real backend work inside your `Engine` implementation (you can split it into handlers/engine modules under `core/` later); keep the controller focused on calling that engine and emitting UI signals. The engine must never import Qt, connect to UI objects, or emit signals.
 
 ## 1. Wiring your engine
 
-Subclass `Engine` so every required signal exists with the right signature, then inject your engine in `main.py`:
+Subclass `Engine` with plain Python methods, then inject your engine in `main.py`:
 
 ```python
 from core.engine import Engine
 from ui.controller import AetherController
 
-engine = Engine()                             # your engine (or a subclass of Engine)
+engine = Engine()                             # your engine (or a plain-Python subclass)
 controller = AetherController(engine=engine, parent=app)
 ```
 
-`AetherController` accepts any `QObject` that provides the socket surface in §2. Subclassing `Engine` is the safe default because it guarantees the signals and gives you honest preview fallbacks for anything you do not override.
-
-```python
-from core.engine import Engine
-
-
-class MyEngine(Engine):
-    ...
+`AetherController` accepts any plain object that provides the method surface in §2. Subclassing `Engine` is the safe default because it gives you honest preview fallbacks for anything you do not override.
 
 If no engine is passed, `AetherController` creates a preview `Engine` (useful for isolated UI tests). The real app always injects the engine in `main.py`. There is no environment-variable plugin loader; injection happens in the composition root like ForgeX.
 
 ## 2. Socket surface
 
-The tables below describe the engine contract. `AetherController` forwards every engine signal with the same name/signature and exposes every method below to the UI.
+The tables below describe the contract. The engine exposes the methods below and returns plain values; `AetherController` exposes the same methods to the UI and is the sole emitter of the Qt signals in §2.2.
 
 ### UI → controller → engine methods
 
@@ -49,37 +42,39 @@ The tables below describe the engine contract. `AetherController` forwards every
 | `is_connected() -> bool` | Splash footer, wizard summary, Settings status labels, info toast | Return `True` only when your engine is actually attached. Used for labels, never to fake data. |
 | `get_profile() -> dict` | At startup before the splash, and when the Settings page builds its summary | Return the saved profile dict (§4.1). Empty `{}` or missing keys are treated as first-run defaults. Must be fast and non-blocking. |
 | `get_providers() -> list[dict]` | When the wizard builds its provider step and when Settings builds the API-key connector cards | Return the provider catalog the UI may offer (§4.2). Must be fast and non-blocking. |
-| `save_profile(profile: dict) -> None` | After the first-run wizard finishes, or when the user clicks **Save connector** in Settings | Persist the profile and provider config, including the API key on first run or from the Settings editor (§4.3). Emit `profileChanged` with the canonical stored profile (key removed/blank) and `profileSaved(ok, message)`. |
-| `start_boot() -> None` | Splash becomes visible (~60 ms after show) | Begin startup checks and emit the boot signals in §2.2. Return quickly; do work asynchronously. |
-| `test_provider(provider_id: str, config: dict) -> None` | User clicks **Test connection** in the wizard or in Settings → API key connector | Probe the provider through your own client, then emit `providerTestFinished(provider_id, ok, message)` exactly once. |
-| `submit_message(text: str) -> bool` | User sends a chat message | Return `True` only if accepted (reply later via `responseReady`). Return `False` to let the UI show the honest "not connected" notice. |
+| `save_profile(profile: dict) -> tuple[bool, str]` | After the first-run wizard finishes, or when the user clicks **Save connector** in Settings | Persist or update the profile and provider config, including the API key on first run or from the Settings editor (§4.3). Return `(ok, message)`; `message` is a short status line. The controller then re-reads `get_profile()` and emits `profileChanged` (canonical profile, key removed/blank) and `profileSaved(ok, message)`. |
+| `start_boot() -> dict` | Splash becomes visible (~60 ms after show) | Return a boot plan (§4.4) with `started`, `steps`, `ok`, `summary` and optional `finish_delay_ms`. The controller emits `bootStarted`, schedules each `bootStep` at its `delay_ms`, then emits `statusChanged(summary)` and `bootFinished(ok, summary)`. Return `{"started": False, ...}` to ignore a duplicate call. |
+| `test_provider(provider_id: str, config: dict) -> tuple[bool, str]` | User clicks **Test connection** in the wizard or in Settings → API key connector | Probe the provider through your own client and return `(ok, message)`. The controller emits `providerTestFinished(provider_id, ok, message)` asynchronously; a newer test call supersedes an older pending result. |
+| `submit_message(text: str) -> bool` | User sends a chat message | Return `True` only if accepted. The controller emits `messageReceived(text)` and returns the bool. Return `False` to let the UI show the honest "not connected" notice. |
 | `submit_quick_action(key: str) -> None` | User clicks a welcome suggestion card | Optional hook to pre-warm a handler. The UI still inserts the starter prompt into the composer; the user presses Send. |
-| `shutdown() -> None` | App is about to quit | Stop threads, close sockets/DB handles. Keep it fast and exception-safe. |
+| `shutdown() -> None` | App is about to quit | Stop threads, close sockets/DB handles. Keep it fast and exception-safe. The controller cancels pending boot/test timers before calling it. |
 
-### Engine → controller → UI signals
+### Controller → UI signals
+
+These Qt `Signal` attributes live on `AetherController` only. The engine has no signals and never emits anything.
 
 | Signal | Payload | Consumed by | Meaning |
 | --- | --- | --- | --- |
-| `bootStarted()` | — | Splash | Boot checks began. |
-| `bootStep(key, label, state, detail)` | `str, str, str, str` | Splash checklist | Update one startup check (§4.4). |
+| `bootStarted()` | — | Splash | Boot checks began (controller accepted a boot plan). |
+| `bootStep(key, label, state, detail)` | `str, str, str, str` | Splash checklist | Update one startup check from the boot plan (§4.4). |
 | `bootFinished(ok, summary)` | `bool, str` | Splash | Finish the boot sequence; `summary` becomes the status line. |
-| `profileChanged(profile)` | `dict` | Main window, Settings | Stored profile changed (canonical names/provider). UI re-renders names, greeting, Settings profile/network rows and active provider badge. Do not include the API key. |
-| `providersChanged(providers)` | `list[dict]` | Onboarding wizard, Settings | Provider catalog changed; UI rebuilds the provider selector and Settings connector cards. Same item shape as `get_providers()`. |
-| `profileSaved(ok, message)` | `bool, str` | Main window top bar/toast, Settings editor | Acknowledge `save_profile`. `message` is shown as status; failures also surface as a toast. Keep it short. |
-| `providerTestFinished(provider_id, ok, message)` | `str, bool, str` | Onboarding wizard, Settings editor | Result of a connection test. `provider_id` must match the tested provider. |
-| `statusChanged(text)` | `str` | Main window top bar | Quiet status update; safe to emit anytime. |
-| `responseReady(text)` | `str` | Main window transcript | Assistant reply for an accepted message. |
+| `profileChanged(profile)` | `dict` | Main window, Settings | Stored profile changed (canonical names/provider). Emitted by the controller after `save_profile()`. UI re-renders names, greeting, Settings profile/network rows and active provider badge. Do not include the API key. |
+| `providersChanged(providers)` | `list[dict]` | Onboarding wizard, Settings | Provider catalog changed; UI rebuilds the provider selector and Settings connector cards. Same item shape as `get_providers()`. Reserved for controller-driven refreshes; the preview catalog is static. |
+| `profileSaved(ok, message)` | `bool, str` | Main window top bar/toast, Settings editor | Result of `save_profile()`. `message` is shown as status; failures also surface as a toast. Keep it short. |
+| `providerTestFinished(provider_id, ok, message)` | `str, bool, str` | Onboarding wizard, Settings editor | Result of a connection test from `test_provider()`. `provider_id` matches the tested provider. |
+| `statusChanged(text)` | `str` | Main window top bar | Quiet status update; emitted on boot completion and available for controller-side backend bridges. |
+| `responseReady(text)` | `str` | Main window transcript | Assistant reply for an accepted message; available for a controller-side backend bridge. |
 | `coreStateChanged(state)` | `str` | Main window core | Ask the UI to show `"idle"`, `"listening"`, `"thinking"`, or `"executing"`. Invalid values are ignored. |
-| `messageReceived(text)` | `str` | Available to callers | Echo of the submitted message (the preview engine emits this). |
+| `messageReceived(text)` | `str` | Available to callers | Echo emitted by the controller when `submit_message(text)` is called successfully. |
 
-All signals are standard Qt `Signal` attributes on the engine `QObject`; `AetherController` re-emits each one so the UI connects only to the controller.
+When you add a live conversation backend later, keep the engine Qt-free and add the worker/event bridge on the controller side (like ForgeX): run the blocking engine call on a controller worker, then emit `responseReady`, `statusChanged` and `coreStateChanged` from the controller.
 
 ## 3. Startup lifecycle
 
 1. `main.py` creates the `QApplication`, the engine, and `AetherController(engine=engine, parent=app)`.
 2. It calls `controller.get_profile()` once and passes the profile dict to the splash, wizard and main window.
 3. `SplashScreen(controller, profile)` is shown and calls `controller.start_boot()`.
-4. Your engine reports the standard checks through `bootStep(...)`:
+4. `engine.start_boot()` returns a boot plan. The controller emits `bootStarted()`, then schedules each planned step through `bootStep(key, label, state, detail)` using its `delay_ms`:
 
    | `key` | Default label | What it represents |
    | --- | --- | --- |
@@ -87,29 +82,30 @@ All signals are standard Qt `Signal` attributes on the engine `QObject`; `Aether
    | `history` | `Conversation history` | Restorable transcripts found |
    | `personality` | `Personality modules` | Tone/behaviour packs loaded |
 
-   `label` overrides the visible row title. `state` must be one of `pending`, `checking`, `ready`, `warning`, `offline`, `error`. `detail` is the short right-aligned status text (for example `12 memories indexed` or `No history yet`). Emit `checking` before an asynchronous check and a terminal state afterwards.
-5. Emit `bootFinished(ok, summary)` when all checks settle. `ok=True` is for a healthy boot; `ok=False` for preview/offline/partial boots. Aether keeps reported steps and marks any still-pending rows `Not reported by backend` instead of inventing success.
+   `label` overrides the visible row title. `state` must be one of `pending`, `checking`, `ready`, `warning`, `offline`, `error`. `detail` is the short right-aligned status text (for example `12 memories indexed` or `No history yet`). Include a `checking` step before a terminal step when you want the splash to show progress.
+5. After the plan's `finish_delay_ms` (or last step delay + 130 ms when omitted), the controller emits `statusChanged(summary)` and `bootFinished(ok, summary)`. `ok=True` is for a healthy boot; `ok=False` for preview/offline/partial boots. Aether keeps reported steps and marks any still-pending rows `Not reported by backend` instead of inventing success.
 6. The splash has a 15-second watchdog. If `bootFinished` has not arrived it shows `Startup checks timed out · continuing in preview` and moves on.
-7. If `profile["onboarding_complete"]` is `False`, `OnboardingWindow(controller, profile)` opens. The wizard calls `controller.get_providers()` to populate the provider step and `controller.test_provider()` for connection tests.
-8. When the wizard finishes it emits the completed profile dict. `main.py` opens `MainWindow(controller=controller, profile=...)` and calls `controller.save_profile(result)`, which hands the API key typed in the wizard to your engine.
+7. If `profile["onboarding_complete"]` is `False`, `OnboardingWindow(controller, profile)` opens. The wizard calls `controller.get_providers()` to populate the provider step and `controller.test_provider()` for connection tests; the controller turns the engine's `(ok, message)` return into `providerTestFinished`.
+8. When the wizard finishes it emits the completed profile dict. `main.py` opens `MainWindow(controller=controller, profile=...)` and calls `controller.save_profile(result)`, which hands the API key typed in the wizard to your engine. The controller re-reads `get_profile()` and emits `profileChanged` and `profileSaved`.
 9. Returning users skip the wizard and go straight to `MainWindow(controller=controller, profile=...)`; `save_profile` is not called on launch.
 
 ```text
 main.py
-  ├─ engine = Engine()
-  ├─ controller = AetherController(engine=engine, parent=app)
-  ├─ controller.get_profile() ──────► profile dict
+  ├─ engine = Engine()                         # plain Python object
+  ├─ controller = AetherController(engine=engine, parent=app)  # QObject seam
+  ├─ controller.get_profile() ──────► engine.get_profile() ──► profile dict
   ├─ SplashScreen(controller, profile).begin()
-  │     └─ controller.start_boot() ──► engine.start_boot()
-  │           ◄── bootStarted / bootStep... / bootFinished
+  │     └─ controller.start_boot() ──► engine.start_boot() ──► boot plan
+  │           ◄── bootStarted / bootStep... / bootFinished (Qt signals from controller)
   ├─ first run: OnboardingWindow(controller, profile)
   │     ├─ controller.get_providers() ──► engine.get_providers()
-  │     ├─ controller.test_provider() ──► providerTestFinished
+  │     ├─ controller.test_provider() ──► engine.test_provider() ──► providerTestFinished
   │     └─ finished(profile)
   ├─ MainWindow(controller=controller, profile=...)
-  │     └─ controller.save_profile(profile) ──► profileChanged / profileSaved
+  │     └─ controller.save_profile(profile) ──► engine.save_profile()
+  │           ◄── profileChanged / profileSaved
   └─ chat / quick actions ─────────► controller.submit_message / submit_quick_action
-        ◄── responseReady / statusChanged / coreStateChanged
+        ◄── messageReceived / responseReady / statusChanged / coreStateChanged
   aboutToQuit ──────────────────────► controller.shutdown() ──► engine.shutdown()
 ```
 
@@ -188,18 +184,45 @@ Passed back to your backend in two places:
 
 `api_key` is held in memory by the UI only for the duration of the wizard and the `save_profile` call. The UI does not write it to disk, logs or any settings store. Your engine owns persistence (Windows Credential Manager, DPAPI, keyring, etc.). When returning the profile from `get_profile()` or `profileChanged`, omit `api_key` or set it to `""`; the UI never needs it again.
 
-### 4.4 `bootStep(key, label, state, detail)`
+### 4.4 Boot plan and `bootStep(key, label, state, detail)`
+
+`start_boot()` returns a plain dict:
+
+```json
+{
+  "started": true,
+  "steps": [
+    {
+      "delay_ms": 0,
+      "key": "memory",
+      "label": "Memory modules",
+      "state": "checking",
+      "detail": "Opening local store..."
+    },
+    {
+      "delay_ms": 120,
+      "key": "memory",
+      "label": "Memory modules",
+      "state": "ready",
+      "detail": "0 memories indexed"
+    }
+  ],
+  "ok": true,
+  "summary": "Backend ready",
+  "finish_delay_ms": 260
+}
+```
 
 - Keys: use `memory`, `history`, `personality` to update the standard rows. Additional unique keys are appended as extra rows and the splash grows to fit them; keep them to a small number so the window stays on screen.
 - States: `"pending" | "checking" | "ready" | "warning" | "offline" | "error"`.
 - Detail: short single-line text; long text is elided.
-- Rows start as `pending` before your first signal.
+- Rows start as `pending` before the first `bootStep`. `delay_ms` is measured from `start_boot()`; missing delays default to `0`. The controller emits each step in plan order at its delay.
 
 ### 4.5 `submit_message(text)`
 
-Return `True` only if your engine accepted the message and will emit `responseReady(reply_text)` later. The UI shows the user bubble immediately, sets the core to `thinking`, and waits. You may emit `coreStateChanged("executing")` while running tools and `coreStateChanged("thinking")`/`"idle"` afterwards; `responseReady` appends the assistant bubble and returns the core to `idle`.
+Return `True` only if your engine accepted the message. The UI shows the user bubble immediately, sets the core to `thinking`, and waits. Because the engine cannot emit Qt signals, a live conversation backend needs a controller-side worker/event bridge that runs the engine call and emits `responseReady(reply_text)`, `coreStateChanged("thinking" | "executing" | "idle")` and `statusChanged(text)` back on the UI thread.
 
-Return `False` (or raise, though raising is not recommended) when no conversation engine is attached. The UI then shows the preview notice once and returns the core to `idle` after a short beat. Never return `True` without eventually emitting `responseReady`, or the core stays in `thinking` until the user interacts again.
+Return `False` (or raise, though raising is not recommended) when no conversation engine is attached. The UI then shows the preview notice once and returns the core to `idle` after a short beat. Never return `True` without a controller bridge that eventually emits `responseReady`, or the core stays in `thinking` until the user interacts again.
 
 ### 4.6 Quick action keys (`submit_quick_action(key)`)
 
@@ -237,17 +260,17 @@ Behaviour details:
   ```
 
   `providerTestFinished(provider_id, ok, message)` updates the editor status. Results for a different `provider_id` are ignored, and the editor shows `No response from the backend engine.` after an 8-second watchdog. Testing does not save the profile.
-- **Save connector** copies the current profile, replaces `profile["provider"]` with the same config object, clears the API-key field in the UI, and calls `controller.save_profile(profile)`. The engine should persist the API key securely, then emit `profileChanged` with the canonical profile (provider without `api_key`) and `profileSaved(ok, message)` with a short status. `profileChanged` refreshes the active card, Preferences summary and Network rows; `profileSaved` is shown in the editor status. MainWindow also surfaces `profileSaved` messages in the top bar and failures as a toast.
+- **Save connector** copies the current profile, replaces `profile["provider"]` with the same config object, clears the API-key field in the UI, and calls `controller.save_profile(profile)`. The engine should persist the API key securely and return `(ok, message)` with a short status. The controller re-reads `get_profile()` and emits `profileChanged` with the canonical profile (provider without `api_key`) and `profileSaved(ok, message)`. `profileChanged` refreshes the active card, Preferences summary and Network rows; `profileSaved` is shown in the editor status. MainWindow also surfaces `profileSaved` messages in the top bar and failures as a toast.
 - **Live updates**: `providersChanged(providers)` rebuilds the cards and closes the editor if the provider being edited was removed. `profileChanged(profile)` re-renders the active provider badge and summary rows. `is_connected()` is read when the page or profile refreshes, so an engine can return `True` once it is genuinely attached.
 - **No persistence in the UI**: the API key exists only in the editor field and the in-memory `save_profile` call. The Settings page never writes keys or profile data to disk. With the shipped preview `Engine`, saving a connector emits `profileSaved(False, "Preview mode · setup kept for this session only; no backend persisted it.")` and the change lasts for the current session only.
 
 ## 5. Threading and lifetime
 
-- Construct the engine and controller on the main thread in `main.py`. Qt queues signals to the splash, wizard and main window on the main thread automatically.
-- You may emit signals from worker threads as long as they are emitted through your engine `QObject`; `AetherController` forwards them and queued connections handle the hop to the UI thread. Never touch widgets from your threads.
-- Keep every method non-blocking (`get_profile`, `get_providers`, `save_profile`, `start_boot`, `test_provider`, `submit_message`, `submit_quick_action`). Use `QTimer.singleShot`, `QThreadPool`, `QThread`, asyncio bridges or `qasync` as you prefer; the UI only reacts to methods' return values and signals.
-- `test_provider` results must carry the provider id the requesting surface currently shows; stale results for another provider are ignored. Both the first-run wizard and Settings → API key connector time out a test after 8 seconds.
-- `shutdown()` is called from `QApplication.aboutToQuit` through `controller.shutdown()`; stop threads and close resources there.
+- Construct the engine and controller on the main thread in `main.py`. The controller lives on the UI thread and emits all signals there; Qt timers schedule boot steps and deferred test results on the same event loop.
+- The engine has no Qt imports and never emits signals. Keep blocking backend work out of `get_profile()` and `get_providers()` because the controller calls them directly. When you add slow network/model work, add a controller-side worker pool (as in ForgeX) that calls the engine off-thread and returns plain results to the controller; never touch widgets from workers.
+- The shipped preview methods are fast (`save_profile`, `start_boot`, `test_provider`, `submit_message`, `submit_quick_action`). Boot pacing comes from the boot plan's `delay_ms` fields; the controller turns them into `QTimer` emissions.
+- `test_provider` results must carry the provider id the requesting surface currently shows; the controller drops superseded results, and the UI ignores results for another provider. Both the first-run wizard and Settings → API key connector time out a test after 8 seconds.
+- `shutdown()` is called from `QApplication.aboutToQuit` through `controller.shutdown()`; the controller invalidates pending boot/test callbacks and calls `engine.shutdown()`. Stop threads and close resources in `engine.shutdown()`.
 - `AetherController` catches failures from `get_profile`, `get_providers`, `save_profile`, `test_provider`, `start_boot`, `submit_message`, `submit_quick_action`, `is_connected` and `shutdown`, turning them into safe defaults or honest failure signals. Keeping overrides exception-safe is still expected.
 
 ## 6. UI-side notes
@@ -257,7 +280,7 @@ Behaviour details:
 - Interface motion is a UI-only, in-session preference (Settings → Preferences → Interface animations). It is not persisted or included in the profile dict.
 - Settings → Network is a read-only view over `is_connected()` and the stored provider config; network/proxy configuration belongs in your engine. Settings → API key connector uses the same provider catalog and config shapes as the onboarding wizard (§4.7) and sends API keys in memory only.
 - The composer's Connect, Attachments, Model selector and microphone buttons remain preview-only placeholders.
-- The preview engine (`Engine`) returns an in-memory default profile, a built-in sample provider catalog, `offline` boot steps, failed provider tests, and `submit_message() -> False`. It is used whenever `AetherController` is created without an injected engine (for example `MainWindow()` in isolated UI tests).
+- The preview engine (`Engine`) is a plain Python object that returns an in-memory default profile, a built-in sample provider catalog, an offline boot plan, failed provider-test results, and `submit_message() -> False`. It is used whenever `AetherController` is created without an injected engine (for example `MainWindow()` in isolated UI tests).
 
 ## 7. Minimal example backend
 
@@ -268,23 +291,19 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QObject, QTimer
-
 from core.engine import Engine
 
 
 class MyEngine(Engine):
-    def __init__(self, parent: QObject | None = None) -> None:
-        super().__init__(parent)
+    def __init__(self) -> None:
+        super().__init__()
+        self._boot_started = False
         self._profile: dict[str, Any] = {
             "companion_name": "Aether",
             "user_name": "Wither",
             "onboarding_complete": False,
             "provider": None,
         }
-        self._memory_ok = False
-        self._history_ok = False
-        self._pending_reply = ""
 
     def is_connected(self) -> bool:
         return True
@@ -314,7 +333,7 @@ class MyEngine(Engine):
             },
         ]
 
-    def save_profile(self, profile: dict[str, Any]) -> None:
+    def save_profile(self, profile: dict[str, Any]) -> tuple[bool, str]:
         provider = profile.get("provider")
         stored_provider = None
         if isinstance(provider, dict):
@@ -325,55 +344,43 @@ class MyEngine(Engine):
                 "base_url": str(provider.get("base_url") or ""),
                 "model": str(provider.get("model") or ""),
             }
-        stored = {
+        self._profile = {
             "companion_name": str(profile.get("companion_name") or "Aether"),
             "user_name": str(profile.get("user_name") or "Wither"),
             "onboarding_complete": True,
             "provider": stored_provider,
         }
-        self._profile = stored
-        self.profileChanged.emit(dict(stored))
-        self.profileSaved.emit(True, "Setup saved")
+        return True, "Setup saved"
 
-    def start_boot(self) -> None:
-        self.bootStarted.emit()
-        self.bootStep.emit("memory", "Memory modules", "checking", "Opening local store…")
-        QTimer.singleShot(120, self._memory_done)
-        self.bootStep.emit("history", "Conversation history", "checking", "Scanning transcript store…")
-        QTimer.singleShot(200, self._history_done)
-        self.bootStep.emit("personality", "Personality modules", "checking", "Loading packs…")
-        self.bootStep.emit("personality", "Personality modules", "ready", "Default companion tone")
+    def start_boot(self) -> dict[str, Any]:
+        if self._boot_started:
+            return {"started": False, "steps": [], "ok": True, "summary": "Already booted"}
+        self._boot_started = True
+        return {
+            "started": True,
+            "steps": [
+                {"delay_ms": 0, "key": "memory", "label": "Memory modules", "state": "checking", "detail": "Opening local store…"},
+                {"delay_ms": 120, "key": "memory", "label": "Memory modules", "state": "ready", "detail": "0 memories indexed"},
+                {"delay_ms": 130, "key": "history", "label": "Conversation history", "state": "checking", "detail": "Scanning transcript store…"},
+                {"delay_ms": 250, "key": "history", "label": "Conversation history", "state": "ready", "detail": "No saved threads yet"},
+                {"delay_ms": 260, "key": "personality", "label": "Personality modules", "state": "checking", "detail": "Loading packs…"},
+                {"delay_ms": 320, "key": "personality", "label": "Personality modules", "state": "ready", "detail": "Default companion tone"},
+            ],
+            "ok": True,
+            "summary": "Backend ready",
+            "finish_delay_ms": 400,
+        }
 
-    def _maybe_finish(self) -> None:
-        if self._memory_ok and self._history_ok:
-            self.bootFinished.emit(True, "Backend ready")
-            self.statusChanged.emit("Backend ready")
-
-    def _memory_done(self) -> None:
-        self._memory_ok = True
-        self.bootStep.emit("memory", "Memory modules", "ready", "0 memories indexed")
-        self._maybe_finish()
-
-    def _history_done(self) -> None:
-        self._history_ok = True
-        self.bootStep.emit("history", "Conversation history", "ready", "No saved threads yet")
-        self._maybe_finish()
-
-    def test_provider(self, provider_id: str, config: dict[str, Any]) -> None:
+    def test_provider(self, provider_id: str, config: dict[str, Any]) -> tuple[bool, str]:
         # Replace with a real lightweight probe through your provider client.
         ok = bool(config.get("base_url"))
         message = "Endpoint reachable" if ok else "Base URL is required"
-        QTimer.singleShot(150, lambda: self.providerTestFinished.emit(provider_id, ok, message))
+        return ok, message
 
     def submit_message(self, text: str) -> bool:
-        self.messageReceived.emit(text)
-        self.coreStateChanged.emit("thinking")
-        self._pending_reply = f"Echo: {text}"
-        QTimer.singleShot(600, self._reply)
-        return True
-
-    def _reply(self) -> None:
-        self.responseReady.emit(self._pending_reply)
+        # The preview returns False. For live replies, make this return True and
+        # add a controller-side worker/event bridge that emits responseReady.
+        return False
 
     def shutdown(self) -> None:
         self._profile = {}
@@ -390,8 +397,8 @@ controller = AetherController(engine=engine, parent=app)
 
 ## 8. Files involved
 
-- `core/engine.py` — `Engine` contract and preview implementation (default profile, sample provider catalog, preview boot script).
-- `ui/controller/aether_controller.py` — `AetherController`, the single UI↔engine seam (forwards signals, calls engine methods, guards failures).
+- `core/engine.py` — `Engine`, plain-Python backend contract and preview implementation (default profile, sample provider catalog, preview boot plan).
+- `ui/controller/aether_controller.py` — `AetherController`, the single Qt UI↔engine seam (calls engine methods, owns signals/timers, guards failures).
 - `main.py` — composition root: app → engine → controller → splash → first-run wizard → main window; `save_profile`; shutdown lifecycle.
 - `ui/greeting.py` — UI-only name cleaning and time-of-day greeting text.
 - `ui/splash.py` — boot checklist UI, watchdog and connection label (controller-only).

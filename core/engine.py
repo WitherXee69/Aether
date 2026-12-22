@@ -3,8 +3,6 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from PySide6.QtCore import QObject, QTimer, Signal
-
 STANDARD_BOOT_STEPS: tuple[tuple[str, str, str], ...] = (
     ("memory", "Memory modules", "Scanning memory modules\u2026"),
     ("history", "Conversation history", "Looking for conversation history\u2026"),
@@ -99,26 +97,15 @@ def _clean_profile(profile: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
-class Engine(QObject):
-    """Backend engine implementing the socket surface.
+class Engine:
+    """Backend engine for Aether.
 
-    The current implementation is an honest preview engine: it keeps setup in
-    memory for this session only and never claims that a real provider, memory
-    or history service is attached. Replace or extend its internals with your
-    own handlers as you build the real backend.
+    The engine is a plain Python object with no Qt or UI dependencies. It owns
+    backend state and returns plain data to ``AetherController``; the controller
+    is the only layer that emits UI signals. The shipped implementation is an
+    honest preview engine: setup is kept in memory for this session only and
+    every backend-facing capability reports that nothing real is attached yet.
     """
-
-    bootStarted = Signal()
-    bootStep = Signal(str, str, str, str)
-    bootFinished = Signal(bool, str)
-    profileChanged = Signal(dict)
-    providersChanged = Signal(list)
-    profileSaved = Signal(bool, str)
-    providerTestFinished = Signal(str, bool, str)
-    messageReceived = Signal(str)
-    responseReady = Signal(str)
-    statusChanged = Signal(str)
-    coreStateChanged = Signal(str)
 
     _PREVIEW_BOOT_SCRIPT: tuple[tuple[int, str | None, str, str], ...] = (
         (0, "memory", "checking", "Scanning memory modules\u2026"),
@@ -130,8 +117,7 @@ class Engine(QObject):
         (820, None, "", ""),
     )
 
-    def __init__(self, parent: QObject | None = None) -> None:
-        super().__init__(parent)
+    def __init__(self) -> None:
         self._boot_started = False
         self._profile = _clean_profile(_PREVIEW_PROFILE)
 
@@ -144,47 +130,54 @@ class Engine(QObject):
     def get_providers(self) -> list[dict[str, Any]]:
         return [copy.deepcopy(item) for item in _PREVIEW_PROVIDERS]
 
-    def save_profile(self, profile: dict[str, Any]) -> None:
+    def save_profile(self, profile: dict[str, Any]) -> tuple[bool, str]:
         self._profile = _clean_profile(profile)
-        self.profileChanged.emit(self.get_profile())
-        self.profileSaved.emit(
+        return (
             False,
             "Preview mode \u00b7 setup kept for this session only; no backend persisted it.",
         )
 
-    def start_boot(self) -> None:
+    def start_boot(self) -> dict[str, Any]:
         if self._boot_started:
-            return
+            return {
+                "started": False,
+                "steps": [],
+                "ok": False,
+                "summary": "Boot already started",
+                "finish_delay_ms": 0,
+            }
         self._boot_started = True
-        self.bootStarted.emit()
         labels = {key: label for key, label, _detail in STANDARD_BOOT_STEPS}
+        steps: list[dict[str, Any]] = []
+        finish_delay = 0
         for delay, key, state, detail in self._PREVIEW_BOOT_SCRIPT:
             if key is None:
-                QTimer.singleShot(delay, self._finish_preview_boot)
+                finish_delay = delay
                 continue
-            label = labels[key]
-            QTimer.singleShot(
-                delay,
-                lambda k=key, l=label, s=state, d=detail: self.bootStep.emit(k, l, s, d),
+            steps.append(
+                {
+                    "delay_ms": delay,
+                    "key": key,
+                    "label": labels[key],
+                    "state": state,
+                    "detail": detail,
+                }
             )
+        return {
+            "started": True,
+            "steps": steps,
+            "ok": False,
+            "summary": "Preview mode \u00b7 backend not connected",
+            "finish_delay_ms": finish_delay,
+        }
 
-    def _finish_preview_boot(self) -> None:
-        summary = "Preview mode \u00b7 backend not connected"
-        self.statusChanged.emit(summary)
-        self.bootFinished.emit(False, summary)
-
-    def test_provider(self, provider_id: str, config: dict[str, Any]) -> None:
-        def _reply() -> None:
-            self.providerTestFinished.emit(
-                provider_id,
-                False,
-                "Preview mode \u00b7 no backend attached to test this connection.",
-            )
-
-        QTimer.singleShot(260, _reply)
+    def test_provider(self, provider_id: str, config: dict[str, Any]) -> tuple[bool, str]:
+        return (
+            False,
+            "Preview mode \u00b7 no backend attached to test this connection.",
+        )
 
     def submit_message(self, text: str) -> bool:
-        self.messageReceived.emit(text)
         return False
 
     def submit_quick_action(self, key: str) -> None:

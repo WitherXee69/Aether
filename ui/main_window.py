@@ -500,6 +500,7 @@ class MainWindow(QWidget):
         self.shell.set_radius(radius)
         self.sidebar.set_corner_radius(radius)
         self.top_bar.set_maximized(maximized)
+        self.update()
 
     def changeEvent(self, event) -> None:  # noqa: N802
         if event.type() == QEvent.Type.WindowStateChange:

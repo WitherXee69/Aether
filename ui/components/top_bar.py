@@ -152,7 +152,11 @@ class TopBar(QWidget):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
-        if self._drag_offset is not None and event.buttons() & Qt.MouseButton.LeftButton:
+        if (
+            self._drag_offset is not None
+            and event.buttons() & Qt.MouseButton.LeftButton
+            and not self.window().isMaximized()
+        ):
             self.window().move(event.globalPosition().toPoint() - self._drag_offset)
             event.accept()
             return

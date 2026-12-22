@@ -145,10 +145,12 @@ class WindowShell(QWidget):
     """Paints the animated window backdrop above a cached static base."""
 
     FRAME_MS = 33
+    INSET = 0.8
 
     def __init__(self, parent: QWidget | None = None, radius: float = 20.0) -> None:
         super().__init__(parent)
         self._radius = radius
+        self._framed = radius > 0.5
         self._base: QPixmap | None = None
         self._glow: QPixmap | None = None
         self._frame: QPixmap | None = None
@@ -167,6 +169,7 @@ class WindowShell(QWidget):
     def set_radius(self, radius: float) -> None:
         if radius != self._radius:
             self._radius = radius
+            self._framed = radius > 0.5
             self._invalidate()
             self.update()
 
@@ -241,7 +244,10 @@ class WindowShell(QWidget):
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
         clip = QPainterPath()
-        clip.addRoundedRect(QRectF(0.8, 0.8, W - 1.6, H - 1.6), self._radius, self._radius)
+        if self._framed:
+            clip.addRoundedRect(QRectF(0.0, 0.0, W, H), self._radius, self._radius)
+        else:
+            clip.addRect(QRectF(0.0, 0.0, W, H))
         p.setClipPath(clip)
 
         p.drawPixmap(0, 0, self._base)
@@ -257,21 +263,20 @@ class WindowShell(QWidget):
 
         self._draw_dynamic(p, W, H, t)
         p.setOpacity(1.0)
-        p.drawPixmap(0, 0, self._frame)
+        if self._frame is not None:
+            p.drawPixmap(0, 0, self._frame)
         p.end()
 
     def _new_layer(self, w: int, h: int, dpr: float) -> QPixmap:
-        pm = QPixmap(int(w * dpr), int(h * dpr))
+        pm = QPixmap(int(math.ceil(w * dpr)), int(math.ceil(h * dpr)))
         pm.setDevicePixelRatio(dpr)
         pm.fill(Qt.GlobalColor.transparent)
         return pm
 
     def _build_caches(self, w: int, h: int, dpr: float) -> None:
         W, H = float(w), float(h)
-        inset = 0.8
+        inset = self.INSET
         r = self._radius
-        path = QPainterPath()
-        path.addRoundedRect(QRectF(inset, inset, W - 2 * inset, H - 2 * inset), r, r)
 
         # ---- static base: deep plum gradient, violet depth, silk sheen, floor
         base = self._new_layer(w, h, dpr)
@@ -348,7 +353,16 @@ class WindowShell(QWidget):
         self._glow = glow
 
         # ---- static frame: pink-to-teal border and top hairline
+        if not self._framed:
+            self._frame = None
+            return
         frame = self._new_layer(w, h, dpr)
+        border_path = QPainterPath()
+        border_path.addRoundedRect(
+            QRectF(inset, inset, W - 2 * inset, H - 2 * inset),
+            max(0.0, r - inset),
+            max(0.0, r - inset),
+        )
         p = QPainter(frame)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -359,7 +373,7 @@ class WindowShell(QWidget):
         border.setColorAt(0.80, QColor(96, 226, 222, 96))
         border.setColorAt(1.0, QColor(130, 240, 234, 118))
         p.setPen(QPen(border, 1.25))
-        p.drawPath(path)
+        p.drawPath(border_path)
 
         top = QLinearGradient(W * 0.04, 0, W * 0.96, 0)
         top.setColorAt(0.0, QColor(255, 226, 240, 0))
