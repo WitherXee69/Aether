@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QComboBox,
     QPushButton,
     QSizePolicy,
     QStackedWidget,
@@ -24,7 +23,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.components.common import make_label
+from ui.components.common import FormCombo, make_label, populate_model_combo
+from ui.components.notifications import NotificationCenter
 from ui.controller import AetherController
 from ui.components.window_shell import WindowShell
 from ui.greeting import (
@@ -37,7 +37,7 @@ from ui.greeting import (
 )
 from ui.icons import IconWidget, paint_icon
 from ui.motion import dur, motion
-from ui.painting import clamp, draw_aether_mark, qc
+from ui.painting import clamp, clear_translucent, draw_aether_mark, qc
 from ui.styles import colors
 from ui.styles.theme import display_font, font
 from .components.top_bar import WindowButton
@@ -363,22 +363,6 @@ def _line_edit(placeholder: str = "", *, password: bool = False) -> QLineEdit:
     return edit
 
 
-class _FormCombo(QComboBox):
-    def paintEvent(self, event) -> None:  # noqa: N802
-        super().paintEvent(event)
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        size = 12.0
-        paint_icon(
-            p,
-            "chevron-down",
-            QRectF(self.width() - 25.0, (self.height() - size) / 2.0, size, size),
-            QColor(colors.SAKURA_SOFT),
-            1.9,
-        )
-        p.end()
-
-
 class _SummaryRow(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -500,8 +484,11 @@ class OnboardingWindow(QWidget):
         nav.addWidget(self.next_button)
         right_layout.addLayout(nav)
 
+        self.notifications = NotificationCenter(self.shell)
         self.controller.providerTestFinished.connect(self._on_provider_test_finished)
         self.controller.providersChanged.connect(self._on_providers_changed)
+        self.controller.modelsResolved.connect(self._on_models_resolved)
+        self.controller.notification.connect(self.notifications.notify)
         self._update_preview()
         self.go_to(0)
 
@@ -652,10 +639,9 @@ class OnboardingWindow(QWidget):
 
         layout.addWidget(_form_label("Provider"))
         layout.addSpacing(6)
-        self.provider_combo = _FormCombo()
-        self.provider_combo.setObjectName("formCombo")
+        self.provider_combo = FormCombo()
         self.provider_combo.setMinimumHeight(40)
-        self.provider_combo.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.provider_combo.setPlaceholderText("Select provider")
         for spec in self.providers:
             self.provider_combo.addItem(spec["label"], spec["id"])
         self.provider_combo.currentIndexChanged.connect(self._on_provider_changed)
@@ -670,6 +656,7 @@ class OnboardingWindow(QWidget):
         layout.addSpacing(6)
         self.key_input = _line_edit("Paste your API key", password=True)
         self.key_input.textEdited.connect(self._on_provider_field_edited)
+        self.key_input.editingFinished.connect(self._request_models)
         layout.addWidget(self.key_input)
         layout.addSpacing(4)
         self.key_hint = _form_hint("Passed to your backend at the end of setup; never written to disk by the UI.")
@@ -685,6 +672,7 @@ class OnboardingWindow(QWidget):
         base_col.addWidget(_form_label("Base URL"))
         self.base_url_input = _line_edit("https://api.example.com/v1")
         self.base_url_input.textEdited.connect(self._on_provider_field_edited)
+        self.base_url_input.editingFinished.connect(self._request_models)
         base_col.addWidget(self.base_url_input)
         fields.addLayout(base_col, 3)
 
@@ -692,13 +680,20 @@ class OnboardingWindow(QWidget):
         model_col.setContentsMargins(0, 0, 0, 0)
         model_col.setSpacing(6)
         model_col.addWidget(_form_label("Model"))
-        self.model_input = _line_edit("Model name")
-        self.model_input.textEdited.connect(self._on_provider_field_edited)
-        model_col.addWidget(self.model_input)
+        self.model_combo = FormCombo()
+        self.model_combo.setMinimumHeight(40)
+        self.model_combo.setPlaceholderText("Select model")
+        self.model_combo.currentIndexChanged.connect(self._on_provider_field_edited)
+        model_col.addWidget(self.model_combo)
         fields.addLayout(model_col, 2)
         layout.addLayout(fields)
 
-        layout.addSpacing(12)
+        self.model_hint = _form_hint("")
+        self.model_hint.setMinimumHeight(16)
+        layout.addSpacing(4)
+        layout.addWidget(self.model_hint)
+
+        layout.addSpacing(8)
         test_row = QHBoxLayout()
         test_row.setContentsMargins(0, 0, 0, 0)
         test_row.setSpacing(12)
@@ -816,7 +811,8 @@ class OnboardingWindow(QWidget):
         base_url = str(existing.get("base_url") or "") if matching else (spec["base_url"] if spec else "")
         model = str(existing.get("model") or "") if matching else (spec["model"] if spec else "")
         self.base_url_input.setText(base_url)
-        self.model_input.setText(model)
+        populate_model_combo(self.model_combo, [], model)
+        self.model_hint.setText("")
         self.key_input.clear()
         self._apply_provider_spec(spec)
         self.test_result.setText("")
@@ -828,12 +824,13 @@ class OnboardingWindow(QWidget):
             self.key_input.setEnabled(False)
             self.key_input.setPlaceholderText("No provider selected")
             self.base_url_input.setEnabled(False)
-            self.model_input.setEnabled(False)
+            self.model_combo.setEnabled(False)
             self.key_hint.setText("Provider list is supplied by the backend.")
+            self.model_hint.setText("")
             self.test_button.setEnabled(False)
             return
         self.base_url_input.setEnabled(True)
-        self.model_input.setEnabled(True)
+        self.model_combo.setEnabled(True)
         self.provider_hint.setText(spec["hint"])
         if not spec["requires_key"]:
             self.key_input.setEnabled(False)
@@ -848,12 +845,15 @@ class OnboardingWindow(QWidget):
     def _on_provider_changed(self, _index: int) -> None:
         spec = self._provider_spec(self.provider_combo.currentData())
         self.base_url_input.setText(spec["base_url"] if spec else "")
-        self.model_input.setText(spec["model"] if spec else "")
+        populate_model_combo(self.model_combo, [], spec["model"] if spec else "")
+        self.model_hint.setText("")
         self.key_input.clear()
         self._apply_provider_spec(spec)
         self.test_result.setText("")
         self._skip_provider = False
         self._test_token += 1
+        if spec is not None:
+            self._request_models()
 
     def _on_providers_changed(self, providers: object) -> None:
         current_id = str(self.provider_combo.currentData() or "")
@@ -866,8 +866,35 @@ class OnboardingWindow(QWidget):
         target_id = current_id if self._provider_spec(current_id) is not None else self._initial_provider_id()
         self._load_provider(target_id, from_profile=isinstance(self.profile.get("provider"), dict))
 
-    def _on_provider_field_edited(self, _text: str = "") -> None:
+    def _on_provider_field_edited(self, *_args) -> None:
         self._skip_provider = False
+
+    def _request_models(self) -> None:
+        spec = self._provider_spec(self.provider_combo.currentData())
+        if spec is None:
+            self.model_hint.setText("Provider list is supplied by the backend.")
+            return
+        payload = self._provider_payload()
+        self.model_hint.setText("Resolving models through your backend\u2026")
+        try:
+            self.controller.resolve_models(spec["id"], payload)
+        except Exception as exc:  # noqa: BLE001
+            self.model_hint.setText(f"Could not request models: {exc}")
+
+    def _on_models_resolved(self, provider_id: str, ok: bool, models: object, message: str) -> None:
+        if str(self.provider_combo.currentData() or "") != str(provider_id or ""):
+            return
+        spec = self._provider_spec(provider_id)
+        if spec is None:
+            return
+        current = str(self.model_combo.currentData() or self.model_combo.currentText() or "").strip()
+        if ok and isinstance(models, (list, tuple)) and models:
+            options = populate_model_combo(self.model_combo, models, current or spec["model"])
+            self.model_hint.setText(message or f"{len(options)} models resolved by the backend.")
+        elif ok:
+            self.model_hint.setText(message or "No models were resolved; keeping the current model.")
+        else:
+            self.model_hint.setText(message or "Model list unavailable; keeping the current model.")
 
     def _provider_payload(self) -> dict[str, str]:
         provider_id = str(self.provider_combo.currentData() or "")
@@ -880,7 +907,7 @@ class OnboardingWindow(QWidget):
             "label": spec["label"],
             "api_key": api_key,
             "base_url": self.base_url_input.text().strip(),
-            "model": self.model_input.text().strip(),
+            "model": str(self.model_combo.currentData() or self.model_combo.currentText() or "").strip(),
         }
 
     def _on_test_connection(self) -> None:
@@ -984,6 +1011,8 @@ class OnboardingWindow(QWidget):
             self.companion_input.selectAll()
         elif index == 2:
             self.provider_combo.setFocus(Qt.FocusReason.OtherFocusReason)
+            if self.providers:
+                self._request_models()
 
     def _update_nav(self) -> None:
         index = self.current_step()
@@ -1091,6 +1120,7 @@ class OnboardingWindow(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
+        clear_translucent(p, QRectF(self.rect()))
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         margin = WINDOW_MARGIN
         rect = QRectF(margin, margin, self.width() - 2 * margin, self.height() - 2 * margin)

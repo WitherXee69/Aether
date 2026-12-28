@@ -11,6 +11,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient
 from PySide6.QtWidgets import QApplication
 
+from core.API.resolver import Resolver
+from core.context import Context
 from core.engine import Engine
 from version import __version__
 from ui.controller import AetherController
@@ -87,9 +89,19 @@ def create_application(argv: list[str] | None = None) -> QApplication:
     return app
 
 
+def _build_engine() -> Engine:
+    """Create the preview engine with the backend model resolver attached."""
+    resolver = Resolver(Context())
+    try:
+        resolver.resolve_API()
+    except Exception:  # noqa: BLE001
+        pass
+    return Engine(resolver=resolver)
+
+
 def main() -> int:
     app = create_application()
-    engine = Engine()
+    engine = _build_engine()
     controller = AetherController(engine=engine, parent=app)
     profile = controller.get_profile()
     splash = SplashScreen(controller, profile)

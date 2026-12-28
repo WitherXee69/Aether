@@ -25,10 +25,11 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ui.components.common import make_label
 from ui.greeting import names_from_profile
+from ui.components.notifications import NotificationCenter
 from ui.components.window_shell import WindowShell
 from ui.icons import paint_icon
 from ui.motion import dur, motion
-from ui.painting import clamp, draw_aether_mark, qc
+from ui.painting import clamp, clear_translucent, draw_aether_mark, qc
 from ui.styles import colors
 from ui.styles.theme import display_font, font
 from version import __version__
@@ -551,9 +552,11 @@ class SplashScreen(QWidget):
         self._linger.setSingleShot(True)
         self._linger.timeout.connect(self._complete)
 
+        self.notifications = NotificationCenter(self.shell)
         self.controller.bootStarted.connect(self._on_boot_started)
         self.controller.bootStep.connect(self._on_boot_step)
         self.controller.bootFinished.connect(self._on_boot_finished)
+        self.controller.notification.connect(self.notifications.notify)
 
     def _safe_is_connected(self) -> bool:
         try:
@@ -641,6 +644,7 @@ class SplashScreen(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
+        clear_translucent(p, QRectF(self.rect()))
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         margin = WINDOW_MARGIN
         rect = QRectF(margin, margin, self.width() - 2 * margin, self.height() - 2 * margin)

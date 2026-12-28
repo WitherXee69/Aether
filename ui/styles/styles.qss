@@ -379,6 +379,12 @@ QComboBox#formCombo:focus {
     background: rgba(28, 13, 40, 0.88);
 }
 
+QComboBox#formCombo:disabled {
+    background: rgba(19, 8, 29, 0.38);
+    border-color: rgba(255, 160, 205, 0.12);
+    color: $text_muted;
+}
+
 QComboBox#formCombo::drop-down {
     border: none;
     width: 30px;

@@ -24,7 +24,7 @@ from ui.painting import clamp, qc
 from ui.styles import colors
 from ui.styles.theme import display_font, font
 from version import __version__
-from .common import make_label
+from .common import FormCombo, make_label, populate_model_combo
 
 SETTINGS_TABS: tuple[tuple[str, str, str], ...] = (
     ("preferences", "Preferences", "Interface behaviour and companion identity for this preview build."),
@@ -342,6 +342,7 @@ class SettingsPage(QWidget):
 
         self.controller.providersChanged.connect(self._on_providers_changed)
         self.controller.providerTestFinished.connect(self._on_provider_test_finished)
+        self.controller.modelsResolved.connect(self._on_models_resolved)
         self.controller.profileChanged.connect(self._on_profile_changed)
         self.controller.profileSaved.connect(self._on_profile_saved)
         motion.enabledChanged.connect(self._on_motion_changed)
@@ -579,17 +580,23 @@ class SettingsPage(QWidget):
         fields.setVerticalSpacing(6)
         self.key_input = self._line_edit("Paste your API key", password=True)
         self.base_url_input = self._line_edit("https://api.example.com/v1")
-        self.model_input = self._line_edit("Model identifier")
+        self.model_combo = FormCombo()
+        self.model_combo.setPlaceholderText("Select model")
+        self.model_combo.setFixedHeight(38)
+        self.key_input.editingFinished.connect(self._request_models)
+        self.base_url_input.editingFinished.connect(self._request_models)
         fields.addWidget(self._field_label("API key"), 0, 0)
         fields.addWidget(self._field_label("Base URL"), 0, 1)
         fields.addWidget(self._field_label("Model"), 0, 2)
         fields.addWidget(self.key_input, 1, 0)
         fields.addWidget(self.base_url_input, 1, 1)
-        fields.addWidget(self.model_input, 1, 2)
+        fields.addWidget(self.model_combo, 1, 2)
         for column in range(3):
             fields.setColumnStretch(column, 1)
         layout.addLayout(fields)
 
+        self.editor_model_hint = make_label("", font(11, 400), colors.TEXT_MUTED, wrap=True)
+        layout.addWidget(self.editor_model_hint)
         self.editor_key_hint = make_label("", font(11, 400), colors.TEXT_MUTED, wrap=True)
         layout.addWidget(self.editor_key_hint)
 
@@ -774,7 +781,8 @@ class SettingsPage(QWidget):
         base_url = str(existing.get("base_url") or "") if matching else spec["base_url"]
         model = str(existing.get("model") or "") if matching else spec["model"]
         self.base_url_input.setText(base_url)
-        self.model_input.setText(model)
+        populate_model_combo(self.model_combo, [], model)
+        self.editor_model_hint.setText("")
         self.key_input.clear()
         if spec["requires_key"]:
             self.key_input.setEnabled(True)
@@ -791,11 +799,13 @@ class SettingsPage(QWidget):
         self.test_button.setEnabled(True)
         self.save_button.setEnabled(True)
         self.editor.setVisible(True)
+        self._request_models()
 
     def _close_editor(self) -> None:
         self._editing_id = ""
         self._test_token += 1
         self.key_input.clear()
+        self.editor_model_hint.setText("")
         self.editor.setVisible(False)
 
     def _editor_payload(self) -> dict | None:
@@ -808,8 +818,34 @@ class SettingsPage(QWidget):
             "label": spec["label"],
             "api_key": api_key,
             "base_url": self.base_url_input.text().strip(),
-            "model": self.model_input.text().strip(),
+            "model": str(self.model_combo.currentData() or self.model_combo.currentText() or "").strip(),
         }
+
+    def _request_models(self) -> None:
+        if self.editor.isHidden() or not self._editing_id:
+            return
+        payload = self._editor_payload()
+        if payload is None:
+            return
+        self.editor_model_hint.setText("Resolving models through the backend engine\u2026")
+        try:
+            self.controller.resolve_models(payload["id"], payload)
+        except Exception as exc:  # noqa: BLE001
+            self.editor_model_hint.setText(f"Could not request models: {exc}")
+
+    def _on_models_resolved(self, provider_id: str, ok: bool, models: object, message: str) -> None:
+        if self.editor.isHidden() or str(provider_id or "") != self._editing_id:
+            return
+        spec = self._provider_spec(self._editing_id)
+        current = str(self.model_combo.currentData() or self.model_combo.currentText() or "").strip()
+        if ok and isinstance(models, (list, tuple)) and models:
+            preferred = current or (spec["model"] if spec else "")
+            options = populate_model_combo(self.model_combo, models, preferred)
+            self.editor_model_hint.setText(message or f"{len(options)} models resolved by the backend engine.")
+        elif ok:
+            self.editor_model_hint.setText(message or "No models were resolved; keeping the current model.")
+        else:
+            self.editor_model_hint.setText(message or "Model list unavailable; keeping the current model.")
 
     def _test_connection(self) -> None:
         payload = self._editor_payload()

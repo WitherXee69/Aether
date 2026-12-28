@@ -34,6 +34,14 @@ def ease_out(t: float) -> float:
     return 1.0 - (1.0 - t) ** 3
 
 
+def clear_translucent(painter: QPainter, rect: QRectF) -> None:
+    """Erase a translucent widget surface to transparent before repainting."""
+    painter.save()
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+    painter.fillRect(rect, QColor(0, 0, 0, 0))
+    painter.restore()
+
+
 def rounded_path(rect: QRectF, radius: float) -> QPainterPath:
     path = QPainterPath()
     path.addRoundedRect(rect, radius, radius)

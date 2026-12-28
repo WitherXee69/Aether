@@ -98,14 +98,6 @@ def _clean_profile(profile: dict[str, Any] | None) -> dict[str, Any]:
 
 
 class Engine:
-    """Backend engine for Aether.
-
-    The engine is a plain Python object with no Qt or UI dependencies. It owns
-    backend state and returns plain data to ``AetherController``; the controller
-    is the only layer that emits UI signals. The shipped implementation is an
-    honest preview engine: setup is kept in memory for this session only and
-    every backend-facing capability reports that nothing real is attached yet.
-    """
 
     _PREVIEW_BOOT_SCRIPT: tuple[tuple[int, str | None, str, str], ...] = (
         (0, "memory", "checking", "Scanning memory modules\u2026"),
@@ -117,7 +109,8 @@ class Engine:
         (820, None, "", ""),
     )
 
-    def __init__(self) -> None:
+    def __init__(self, resolver: Any | None = None, context: Any | None = None) -> None:
+        self.resolver = resolver
         self._boot_started = False
         self._profile = _clean_profile(_PREVIEW_PROFILE)
 
@@ -177,7 +170,11 @@ class Engine:
             "Preview mode \u00b7 no backend attached to test this connection.",
         )
 
+    def get_models(self, provider_id: str) -> list[str]:
+        return self.resolver.resolve_models(provider_id)
+
     def submit_message(self, text: str) -> bool:
+        print(text)
         return False
 
     def submit_quick_action(self, key: str) -> None:

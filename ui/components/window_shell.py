@@ -16,7 +16,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QWidget
 
 from ui.motion import motion
-from ui.painting import clamp
+from ui.painting import clamp, clear_translucent
 
 _WRAP = 1.14
 _FADE = 0.085
@@ -153,6 +153,7 @@ class WindowShell(QWidget):
         self._framed = radius > 0.5
         self._base: QPixmap | None = None
         self._glow: QPixmap | None = None
+        self._glow_pad: float = 0.0
         self._frame: QPixmap | None = None
         self._cache_key: tuple[int, int, float, float] | None = None
         self._sprites: dict[str, QPixmap] | None = None
@@ -182,6 +183,7 @@ class WindowShell(QWidget):
         self._cache_key = None
         self._base = None
         self._glow = None
+        self._glow_pad = 0.0
         self._frame = None
 
     def resizeEvent(self, event) -> None:  # noqa: N802
@@ -240,6 +242,7 @@ class WindowShell(QWidget):
 
         W, H = float(w), float(h)
         p = QPainter(self)
+        clear_translucent(p, QRectF(0.0, 0.0, W, H))
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
@@ -256,9 +259,10 @@ class WindowShell(QWidget):
         breath = 0.86 + 0.14 * math.sin(t * 0.42)
         drift_x = math.sin(t * 0.16) * W * 0.006
         drift_y = math.cos(t * 0.12) * H * 0.008
+        pad = self._glow_pad
         p.save()
         p.setOpacity(breath)
-        p.drawPixmap(QPointF(drift_x, drift_y), self._glow)
+        p.drawPixmap(QPointF(drift_x - pad, drift_y - pad), self._glow)
         p.restore()
 
         self._draw_dynamic(p, W, H, t)
@@ -315,9 +319,20 @@ class WindowShell(QWidget):
         self._base = base
 
         # ---- animated glow layer: sakura bloom, hot spot, cyber teal glows
-        glow = self._new_layer(w, h, dpr)
+        # Pad the layer past the shell bounds so the drifting bloom never
+        # uncovers the dark base along the edges or rounded corners.
+        pad = float(math.ceil(max(W * 0.006, H * 0.008)) + 2.0)
+        self._glow_pad = pad
+        glow = QPixmap(
+            int(math.ceil((w + 2.0 * pad) * dpr)),
+            int(math.ceil((h + 2.0 * pad) * dpr)),
+        )
+        glow.setDevicePixelRatio(dpr)
+        glow.fill(Qt.GlobalColor.transparent)
         p = QPainter(glow)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.translate(pad, pad)
+        extended = QRectF(-pad, -pad, W + 2.0 * pad, H + 2.0 * pad)
         bloom_radius = max(W * 0.56, H * 0.78)
         bloom = QRadialGradient(QPointF(W * 0.74, H * 0.06), bloom_radius)
         bloom.setColorAt(0.0, QColor(255, 111, 174, 200))
@@ -327,28 +342,28 @@ class WindowShell(QWidget):
         bloom.setColorAt(1.0, QColor(80, 30, 100, 0))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(bloom)
-        p.drawRect(QRectF(0, 0, W, H))
+        p.drawRect(extended)
 
         hot = QRadialGradient(QPointF(W * 0.76, H * 0.05), W * 0.25)
         hot.setColorAt(0.0, QColor(255, 194, 224, 80))
         hot.setColorAt(0.55, QColor(255, 150, 198, 30))
         hot.setColorAt(1.0, QColor(255, 150, 198, 0))
         p.setBrush(hot)
-        p.drawRect(QRectF(0, 0, W, H))
+        p.drawRect(extended)
 
         teal = QRadialGradient(QPointF(W * 0.04, H * 0.86), W * 0.44)
         teal.setColorAt(0.0, QColor(72, 224, 218, 58))
         teal.setColorAt(0.38, QColor(58, 190, 188, 20))
         teal.setColorAt(1.0, QColor(50, 170, 170, 0))
         p.setBrush(teal)
-        p.drawRect(QRectF(0, 0, W, H))
+        p.drawRect(extended)
 
         corner = QRadialGradient(QPointF(W * 0.98, H * 0.99), W * 0.30)
         corner.setColorAt(0.0, QColor(80, 224, 220, 40))
         corner.setColorAt(0.55, QColor(60, 176, 190, 13))
         corner.setColorAt(1.0, QColor(50, 150, 170, 0))
         p.setBrush(corner)
-        p.drawRect(QRectF(0, 0, W, H))
+        p.drawRect(extended)
         p.end()
         self._glow = glow
 

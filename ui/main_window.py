@@ -36,6 +36,7 @@ from ui.greeting import DEFAULT_COMPANION_NAME, names_from_profile
 from version import __version__
 from .components.aether_core import CoreState
 from .components.chat_workspace import ChatWorkspace
+from .components.notifications import NotificationCenter
 from .components.pages import (
     build_memory_page,
     build_permissions_page,
@@ -47,7 +48,7 @@ from .components.top_bar import TopBar
 from .components.window_shell import WindowShell
 from .icons import paint_icon
 from .motion import dur, motion
-from .painting import qc
+from .painting import clear_translucent, qc
 from .styles.theme import font
 
 WINDOW_MARGIN = 10
@@ -255,6 +256,7 @@ class MainWindow(QWidget):
         shell_layout.addWidget(right, 1)
 
         self.toast = Toast(self.shell)
+        self.notifications = NotificationCenter(self.shell)
 
     def _connect_signals(self) -> None:
         # Window chrome
@@ -290,6 +292,7 @@ class MainWindow(QWidget):
         self.controller.coreStateChanged.connect(self._on_controller_core_state)
         self.controller.profileChanged.connect(self._on_controller_profile_changed)
         self.controller.profileSaved.connect(self._on_controller_profile_saved)
+        self.controller.notification.connect(self.notifications.notify)
 
     def apply_profile(self, profile: dict | None) -> None:
         if not isinstance(profile, dict):
@@ -308,8 +311,6 @@ class MainWindow(QWidget):
     def _on_controller_profile_saved(self, ok: bool, message: str) -> None:
         if message:
             self.top_bar.set_status(message)
-            if not ok:
-                self._toast(message)
 
     def _initial_geometry(self) -> None:
         screen = QGuiApplication.primaryScreen()
@@ -509,24 +510,24 @@ class MainWindow(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         """Soft sakura halo in the transparent margin around the rounded shell."""
-        margin = self.root_layout.contentsMargins().left()
-        if margin <= 0:
-            return
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        rect = QRectF(margin, margin, self.width() - 2 * margin, self.height() - 2 * margin)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        for spread, alpha in ((16.0, 5), (10.0, 9), (5.0, 17)):
-            p.setPen(
-                QPen(
-                    QColor(255, 111, 174, alpha),
-                    spread,
-                    Qt.PenStyle.SolidLine,
-                    Qt.PenCapStyle.RoundCap,
-                    Qt.PenJoinStyle.RoundJoin,
+        clear_translucent(p, QRectF(self.rect()))
+        margin = self.root_layout.contentsMargins().left()
+        if margin > 0:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            rect = QRectF(margin, margin, self.width() - 2 * margin, self.height() - 2 * margin)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for spread, alpha in ((16.0, 5), (10.0, 9), (5.0, 17)):
+                p.setPen(
+                    QPen(
+                        QColor(255, 111, 174, alpha),
+                        spread,
+                        Qt.PenStyle.SolidLine,
+                        Qt.PenCapStyle.RoundCap,
+                        Qt.PenJoinStyle.RoundJoin,
+                    )
                 )
-            )
-            p.drawRoundedRect(rect, WINDOW_RADIUS, WINDOW_RADIUS)
+                p.drawRoundedRect(rect, WINDOW_RADIUS, WINDOW_RADIUS)
         p.end()
 
     def _edges_at(self, pos: QPoint) -> Qt.Edge | None:
