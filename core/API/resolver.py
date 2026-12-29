@@ -1,57 +1,73 @@
 from typing import Any
+import litellm
 
-from openai import OpenAI
-from google import genai
-from anthropic import Anthropic
+from core.notifier import notifier
 
 _PROVIDERS = ["openai", "genai", "anthropic"]
+_LITELLM_PROVIDERS = {
+    "openai": "openai",
+    "genai": "gemini",
+    "anthropic": "anthropic",
+}
+_PROVIDER_ALIASES = {
+    "google": "genai",
+    "gemini": "genai",
+}
+_PROVIDER_LABELS = {
+    "openai": "OpenAI",
+    "genai": "Gemini",
+    "anthropic": "Anthropic",
+}
+
 
 class Resolver:
     def __init__(self, contexts):
         self.context = contexts
-
-        self.openai_Client = None
-        self.google_Client = None
-        self.anthropic_Client = None
+        self.providers: dict[str, dict[str, Any]] = {}
 
     def resolve_API(self):
         for provider in _PROVIDERS:
             APIkey = self.context.API_KEYS.get(provider)
-            if provider == "openai":
-                self.openai_Client = OpenAI(api_key=APIkey)
-            elif provider == "genai":
-                self.google_Client = genai.Client(api_key=APIkey)
-            elif provider == "anthropic":
-                self.anthropic_Client = Anthropic(api_key=APIkey)
+            datasheet = self.context.Providers_Datasheet.get(provider, {})
+            self.providers[provider] = {
+                "api_key": APIkey,
+                "api_base": datasheet.get("base_url"),
+            }
 
     def resolve_models(self, provider_id: str):
-        openai_models = []
-        google_models = []
-        anthropic_models = []
+        provider_id = _PROVIDER_ALIASES.get(provider_id, provider_id)
+        if provider_id not in _PROVIDERS:
+            return None
 
-        if provider_id == "openai":
-            try:
-                for model in self.openai_Client.models.list():
-                    openai_models.append(model.id)
-                return openai_models
-            except Exception as e:
-                print(f"Error fetching OpenAI models: {e}")
+        config = self.providers.get(provider_id)
+        if config is None:
+            config = {
+                "api_key": self.context.API_KEYS.get(provider_id),
+                "api_base": self.context.Providers_Datasheet.get(provider_id, {}).get("base_url"),
+            }
 
-        elif provider_id == "genai":
-            try:
-                for model in self.google_Client.models.list():
-                    google_models.append(model.name)
-                return google_models
-            except Exception as e:
-                print(f"Error fetching Gemini models: {e}")
+        label = _PROVIDER_LABELS[provider_id]
+        APIkey = config.get("api_key")
+        if not APIkey:
+            notifier.error(f"Error fetching {label} models: no API key configured")
+            return None
 
-        elif provider_id == "anthropic":
-            try:
-                for model in self.anthropic_Client.models.list():
-                    anthropic_models.append(model.id)
-                return anthropic_models
-            except Exception as e:
-                print(f"Error fetching Anthropic models: {e}")
-        return None
+        try:
+            litellm_provider = _LITELLM_PROVIDERS[provider_id]
+            models = litellm.get_valid_models(
+                check_provider_endpoint=True,
+                custom_llm_provider=litellm_provider,
+                api_key=APIkey,
+                api_base=config.get("api_base"),
+            )
+            if not models:
+                raise ValueError("provider returned no models")
 
-
+            prefix = f"{litellm_provider}/"
+            return [
+                model[len(prefix):] if model.startswith(prefix) else model
+                for model in models
+            ]
+        except Exception as e:
+            notifier.error(f"Error fetching {label} models: {e}")
+            return None

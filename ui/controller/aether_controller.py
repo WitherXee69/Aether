@@ -6,6 +6,7 @@ from typing import Any
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 
 from core.engine import Engine
+from core.notifier import notifier
 
 _NOTIFICATION_LEVELS: dict[str, str] = {
     "error": "error",
@@ -200,6 +201,7 @@ class AetherController(QObject):
         self._model_bus = _ModelWorkerBus(self)
         self._model_bus.finished.connect(self._on_models_job_finished)
         self._model_bus.failed.connect(self._on_models_job_failed)
+        self._unsubscribe_notifier = notifier.subscribe(self._engine_notified)
         self._bind_engine_notifier()
 
     def _bind_engine_notifier(self) -> None:
@@ -440,6 +442,10 @@ class AetherController(QObject):
             return None
 
     def shutdown(self) -> None:
+        unsubscribe = getattr(self, "_unsubscribe_notifier", None)
+        if callable(unsubscribe):
+            self._unsubscribe_notifier = None
+            unsubscribe()
         self._boot_token += 1
         self._test_serial += 1
         self._models_serial += 1
