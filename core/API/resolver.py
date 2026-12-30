@@ -1,5 +1,7 @@
 from typing import Any
 import litellm
+from pathlib import Path
+import tomllib
 
 from core.notifier import notifier
 
@@ -24,6 +26,18 @@ class Resolver:
     def __init__(self, contexts):
         self.context = contexts
         self.providers: dict[str, dict[str, Any]] = {}
+
+    @staticmethod
+    def resolve_ProviderBaseURL():
+        with open(Path("config/ProviderConfig.json"), "rb") as f:
+            provider_data = tomllib.load(f)
+        raw = provider_data.get("providers", {})
+        if isinstance(raw, dict):
+            items = list(raw.values())
+        elif isinstance(raw, (list, tuple)):
+            items = list(raw)
+        else:
+            items = []
 
     def resolve_API(self):
         for provider in _PROVIDERS:
