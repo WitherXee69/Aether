@@ -1,0 +1,45 @@
+[providers]
+[providers.openai]
+"id" = "openai"
+"label" = "OpenAI"
+"hint" = "Official OpenAI API for GPT models."
+"base_url" = "https://api.openai.com/v1"
+"model" = "gpt-4o-mini"
+"key_placeholder" = "sk-..."
+"requires_key" = true
+
+[providers.anthropic]
+"id" = "anthropic"
+"label" = "Anthropic"
+"hint" = "Official Anthropic API for Claude models."
+"base_url" = "https://api.anthropic.com/v1"
+"model" = "claude-3-5-haiku-latest"
+"key_placeholder" = "sk-ant-..."
+"requires_key" = true
+
+[providers.google]
+"id" = "google"
+"label" = "Google"
+"hint" = "Official Google API for Gemini models."
+"base_url" = "https://generativelanguage.googleapis.com/v1beta"
+"model" = "gemini-2"
+"key_placeholder" = "AIza..."
+"requires_key" = true
+
+[providers.openrouter]
+"id" = "openrouter"
+"label" = "OpenRouter"
+"hint" = "Official OpenRouter API for various models."
+"base_url" = "https://openrouter.ai/api/v1"
+"model" = "openai/gpt-4o-mini"
+"key_placeholder" = "sk-or-..."
+"requires_key" = true
+
+[providers.ollama]
+"id" = "ollama"
+"label" = "Ollama (local)"
+"hint" = "Local Ollama runtime; no API key needed."
+"base_url" = "http://localhost:11434/v1"
+"model" = "llama2"
+"key_placeholder" = "No key needed for local Ollama"
+"requires_key" = false

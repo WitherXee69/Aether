@@ -116,6 +116,9 @@ class OnboardingWindow(QWidget):
         self._cancel_emitted = False
         self._skip_provider = False
         self._test_token = 0
+        self._api_checked = False
+        self._checking_api = False
+        self._loading_provider = False
         self.result_profile: dict | None = None
         self.providers: list[dict] = _normalize_provider_list(self._fetch_providers())
 
@@ -368,8 +371,19 @@ class OnboardingWindow(QWidget):
         layout.addSpacing(6)
         self.key_input = _line_edit("Paste your API key", password=True)
         self.key_input.textEdited.connect(self._on_provider_field_edited)
-        self.key_input.editingFinished.connect(self._request_models)
-        layout.addWidget(self.key_input)
+        self.key_input.textChanged.connect(self._on_key_input_changed)
+        self.test_button = QPushButton("Check API")
+        self.test_button.setObjectName("ghostButton")
+        self.test_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.test_button.setFixedHeight(40)
+        self.test_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.test_button.clicked.connect(self._on_test_connection)
+        key_row = QHBoxLayout()
+        key_row.setContentsMargins(0, 0, 0, 0)
+        key_row.setSpacing(8)
+        key_row.addWidget(self.key_input, 1)
+        key_row.addWidget(self.test_button, 0)
+        layout.addLayout(key_row)
         layout.addSpacing(4)
         self.key_hint = _form_hint("Passed to your backend at the end of setup; never written to disk by the UI.")
         layout.addWidget(self.key_hint)
@@ -384,7 +398,7 @@ class OnboardingWindow(QWidget):
         base_col.addWidget(_form_label("Base URL"))
         self.base_url_input = _line_edit("https://api.example.com/v1")
         self.base_url_input.textEdited.connect(self._on_provider_field_edited)
-        self.base_url_input.editingFinished.connect(self._request_models)
+        self.base_url_input.textChanged.connect(self._on_base_url_changed)
         base_col.addWidget(self.base_url_input)
         fields.addLayout(base_col, 3)
 
@@ -395,6 +409,7 @@ class OnboardingWindow(QWidget):
         self.model_combo = FormCombo()
         self.model_combo.setMinimumHeight(40)
         self.model_combo.setPlaceholderText("Select model")
+        self.model_combo.setEnabled(False)
         self.model_combo.currentIndexChanged.connect(self._on_provider_field_edited)
         model_col.addWidget(self.model_combo)
         fields.addLayout(model_col, 2)
@@ -405,20 +420,8 @@ class OnboardingWindow(QWidget):
         layout.addSpacing(4)
         layout.addWidget(self.model_hint)
 
-        layout.addSpacing(8)
-        test_row = QHBoxLayout()
-        test_row.setContentsMargins(0, 0, 0, 0)
-        test_row.setSpacing(12)
-        self.test_button = QPushButton("Test connection")
-        self.test_button.setObjectName("ghostButton")
-        self.test_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.test_button.setFixedHeight(34)
-        self.test_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        self.test_button.clicked.connect(self._on_test_connection)
-        test_row.addWidget(self.test_button, 0, Qt.AlignmentFlag.AlignVCenter)
         self.test_result = make_label("", font(11.6, 500), colors.TEXT_SECONDARY, wrap=True)
-        test_row.addWidget(self.test_result, 1)
-        layout.addLayout(test_row)
+        layout.addWidget(self.test_result)
         layout.addStretch(1)
 
         initial_id = self._initial_provider_id()
@@ -512,37 +515,58 @@ class OnboardingWindow(QWidget):
         spec = self._provider_spec(provider_id)
         if spec is None and self.providers:
             spec = self.providers[0]
-        index = self.provider_combo.findData(spec["id"]) if spec is not None else -1
-        self.provider_combo.blockSignals(True)
-        self.provider_combo.setCurrentIndex(index)
-        self.provider_combo.blockSignals(False)
+        self._loading_provider = True
+        try:
+            index = self.provider_combo.findData(spec["id"]) if spec is not None else -1
+            self.provider_combo.blockSignals(True)
+            self.provider_combo.setCurrentIndex(index)
+            self.provider_combo.blockSignals(False)
 
-        existing = self.profile.get("provider") if from_profile else None
-        existing = existing if isinstance(existing, dict) else {}
-        matching = spec is not None and str(existing.get("id") or "") == spec["id"]
-        base_url = str(existing.get("base_url") or "") if matching else (spec["base_url"] if spec else "")
-        model = str(existing.get("model") or "") if matching else (spec["model"] if spec else "")
-        self.base_url_input.setText(base_url)
-        populate_model_combo(self.model_combo, [], model)
-        self.model_hint.setText("")
-        self.key_input.clear()
+            existing = self.profile.get("provider") if from_profile else None
+            existing = existing if isinstance(existing, dict) else {}
+            matching = spec is not None and str(existing.get("id") or "") == spec["id"]
+            base_url = str(existing.get("base_url") or "") if matching else (spec["base_url"] if spec else "")
+            model = str(existing.get("model") or "") if matching else (spec["model"] if spec else "")
+            self.base_url_input.setText(base_url)
+            populate_model_combo(self.model_combo, [], model)
+            self.key_input.clear()
+        finally:
+            self._loading_provider = False
+        self._api_checked = False
+        self._checking_api = False
         self._apply_provider_spec(spec)
         self.test_result.setText("")
         self._test_token += 1
 
+    def _locked_model_hint(self, spec: dict | None) -> str:
+        if spec is None:
+            return ""
+        if spec["requires_key"] and not self.key_input.text().strip():
+            return "Enter your API key and press Check API to load models."
+        return "Press Check API to verify the API and load models."
+
+    def _can_check_api(self, spec: dict | None = None) -> bool:
+        if spec is None:
+            spec = self._provider_spec(self.provider_combo.currentData())
+        if spec is None or self._checking_api:
+            return False
+        if spec["requires_key"] and not self.key_input.text().strip():
+            return False
+        return True
+
     def _apply_provider_spec(self, spec: dict | None) -> None:
+        self._api_checked = False
+        self.model_combo.setEnabled(False)
         if spec is None:
             self.provider_hint.setText("Your backend did not expose any providers. You can skip this step and configure one later.")
             self.key_input.setEnabled(False)
             self.key_input.setPlaceholderText("No provider selected")
             self.base_url_input.setEnabled(False)
-            self.model_combo.setEnabled(False)
             self.key_hint.setText("Provider list is supplied by the backend.")
             self.model_hint.setText("")
             self.test_button.setEnabled(False)
             return
         self.base_url_input.setEnabled(True)
-        self.model_combo.setEnabled(True)
         self.provider_hint.setText(spec["hint"])
         if not spec["requires_key"]:
             self.key_input.setEnabled(False)
@@ -552,20 +576,23 @@ class OnboardingWindow(QWidget):
             self.key_input.setEnabled(True)
             self.key_input.setPlaceholderText(spec["key_placeholder"])
             self.key_hint.setText("Passed to your backend at the end of setup; never written to disk by the UI.")
-        self.test_button.setEnabled(True)
+        self.model_hint.setText(self._locked_model_hint(spec))
+        self.test_button.setEnabled(self._can_check_api(spec))
 
     def _on_provider_changed(self, _index: int) -> None:
         spec = self._provider_spec(self.provider_combo.currentData())
-        self.base_url_input.setText(spec["base_url"] if spec else "")
-        populate_model_combo(self.model_combo, [], spec["model"] if spec else "")
-        self.model_hint.setText("")
-        self.key_input.clear()
+        self._loading_provider = True
+        try:
+            self.base_url_input.setText(spec["base_url"] if spec else "")
+            populate_model_combo(self.model_combo, [], spec["model"] if spec else "")
+            self.key_input.clear()
+        finally:
+            self._loading_provider = False
         self._apply_provider_spec(spec)
         self.test_result.setText("")
         self._skip_provider = False
+        self._checking_api = False
         self._test_token += 1
-        if spec is not None:
-            self._request_models()
 
     def _on_providers_changed(self, providers: object) -> None:
         current_id = str(self.provider_combo.currentData() or "")
@@ -581,15 +608,41 @@ class OnboardingWindow(QWidget):
     def _on_provider_field_edited(self, *_args) -> None:
         self._skip_provider = False
 
+    def _invalidate_api_check(self, *, reset_models: bool = False) -> None:
+        was_checked = self._api_checked
+        self._api_checked = False
+        self._checking_api = False
+        self._test_token += 1
+        self.model_combo.setEnabled(False)
+        spec = self._provider_spec(self.provider_combo.currentData())
+        if reset_models and was_checked and spec is not None:
+            populate_model_combo(self.model_combo, [], spec["model"])
+        self.model_hint.setText(self._locked_model_hint(spec))
+        if was_checked:
+            self.test_result.setText("")
+        self.test_button.setEnabled(self._can_check_api(spec))
+
+    def _on_key_input_changed(self, _text: str) -> None:
+        if self._loading_provider:
+            return
+        self._invalidate_api_check(reset_models=True)
+
+    def _on_base_url_changed(self, _text: str) -> None:
+        if self._loading_provider:
+            return
+        self._invalidate_api_check(reset_models=True)
+
     def _request_models(self) -> None:
         spec = self._provider_spec(self.provider_combo.currentData())
         if spec is None:
             self.model_hint.setText("Provider list is supplied by the backend.")
             return
-        payload = self._provider_payload()
+        if not self._api_checked:
+            self.model_hint.setText(self._locked_model_hint(spec))
+            return
         self.model_hint.setText("Resolving models through your backend\u2026")
         try:
-            self.controller.resolve_models(spec["id"], payload)
+            self.controller.resolve_models(spec["id"])
         except Exception as exc:  # noqa: BLE001
             self.model_hint.setText(f"Could not request models: {exc}")
 
@@ -597,7 +650,7 @@ class OnboardingWindow(QWidget):
         if str(self.provider_combo.currentData() or "") != str(provider_id or ""):
             return
         spec = self._provider_spec(provider_id)
-        if spec is None:
+        if spec is None or not self._api_checked:
             return
         current = str(self.model_combo.currentData() or self.model_combo.currentText() or "").strip()
         if ok and isinstance(models, (list, tuple)) and models:
@@ -623,41 +676,63 @@ class OnboardingWindow(QWidget):
         }
 
     def _on_test_connection(self) -> None:
+        spec = self._provider_spec(self.provider_combo.currentData())
         payload = self._provider_payload()
         provider_id = payload["id"]
         if not provider_id:
             self.test_result.setStyleSheet("color: #FFD27A; background: transparent;")
             self.test_result.setText("No provider selected by the backend.")
             return
+        if spec is not None and spec["requires_key"] and not payload["api_key"]:
+            self.test_result.setStyleSheet("color: #FFD27A; background: transparent;")
+            self.test_result.setText("Enter an API key before checking.")
+            return
         self._test_token += 1
         token = self._test_token
+        self._checking_api = True
+        self._api_checked = False
+        self.model_combo.setEnabled(False)
+        self.model_hint.setText("Waiting for API check before loading models.")
         self.test_result.setStyleSheet("color: #FFD27A; background: transparent;")
-        self.test_result.setText("Testing connection through your backend\u2026")
+        self.test_result.setText("Checking API through your backend\u2026")
         self.test_button.setEnabled(False)
         QTimer.singleShot(self.TEST_TIMEOUT_MS, lambda t=token: self._on_test_timeout(t))
         try:
             self.controller.test_provider(provider_id, payload)
         except Exception as exc:  # noqa: BLE001
-            self.test_button.setEnabled(True)
+            self._checking_api = False
+            self.test_button.setEnabled(self._can_check_api(spec))
             self.test_result.setStyleSheet("color: #FF9AB1; background: transparent;")
             self.test_result.setText(f"Backend test failed: {exc}")
 
     def _on_test_timeout(self, token: int) -> None:
-        if token != self._test_token or not self.test_button.isEnabled():
+        if token != self._test_token or not self._checking_api:
             return
-        self.test_button.setEnabled(True)
+        self._checking_api = False
+        spec = self._provider_spec(self.provider_combo.currentData())
+        self.test_button.setEnabled(self._can_check_api(spec))
         self.test_result.setStyleSheet("color: #FFD27A; background: transparent;")
         self.test_result.setText("No response from the backend test socket.")
 
     def _on_provider_test_finished(self, provider_id: str, ok: bool, message: str) -> None:
         current_id = str(self.provider_combo.currentData() or "")
-        if provider_id != current_id:
+        if provider_id != current_id or not self._checking_api:
             return
         self._test_token += 1
-        self.test_button.setEnabled(True)
+        self._checking_api = False
+        spec = self._provider_spec(current_id)
+        self.test_button.setEnabled(self._can_check_api(spec))
         color = "#8FF7F1" if ok else "#FFD27A"
         self.test_result.setStyleSheet(f"color: {color}; background: transparent;")
         self.test_result.setText(message or ("Connection OK" if ok else "Connection failed"))
+        if ok:
+            self._api_checked = True
+            self.model_combo.setEnabled(True)
+            self._request_models()
+        else:
+            self._api_checked = False
+            self.model_combo.setEnabled(False)
+            self.model_hint.setText("API check failed \u00b7 model selection stays locked.")
 
     # ------------------------------------------------------------- navigation
 
@@ -723,8 +798,6 @@ class OnboardingWindow(QWidget):
             self.companion_input.selectAll()
         elif index == 2:
             self.provider_combo.setFocus(Qt.FocusReason.OtherFocusReason)
-            if self.providers:
-                self._request_models()
 
     def _update_nav(self) -> None:
         index = self.current_step()
@@ -745,7 +818,7 @@ class OnboardingWindow(QWidget):
             elif not self.providers:
                 hint = "No providers supplied by the backend"
             else:
-                hint = "You can test the connection or continue without testing"
+                hint = "Check the API to unlock models, or continue without checking"
         elif index == 3:
             hint = "Setup is handed to your backend when the workspace opens"
         self.next_button.setEnabled(enabled)
@@ -766,13 +839,15 @@ class OnboardingWindow(QWidget):
         index = self.current_step()
         if index > 0:
             self._test_token += 1
-            self.test_button.setEnabled(bool(self.providers))
+            self._checking_api = False
+            self.test_button.setEnabled(self._can_check_api())
             self.go_to(index - 1)
 
     def _on_skip_provider(self) -> None:
         self._skip_provider = True
         self._test_token += 1
-        self.test_button.setEnabled(bool(self.providers))
+        self._checking_api = False
+        self.test_button.setEnabled(self._can_check_api())
         self.go_to(3)
 
     # ------------------------------------------------------------------ finish

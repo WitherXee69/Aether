@@ -93,6 +93,9 @@ class SettingsPage(QWidget):
         self._current_tab = "preferences"
         self._editing_id = ""
         self._test_token = 0
+        self._api_checked = False
+        self._checking_api = False
+        self._loading_editor = False
         self._saving = False
 
         self.tabs: dict[str, QPushButton] = {}
@@ -362,12 +365,23 @@ class SettingsPage(QWidget):
         self.model_combo = FormCombo()
         self.model_combo.setPlaceholderText("Select model")
         self.model_combo.setFixedHeight(38)
-        self.key_input.editingFinished.connect(self._request_models)
-        self.base_url_input.editingFinished.connect(self._request_models)
+        self.model_combo.setEnabled(False)
+        self.key_input.textChanged.connect(self._on_key_changed)
+        self.base_url_input.textChanged.connect(self._on_base_url_changed)
+        self.test_button = QPushButton("Check API")
+        self.test_button.setObjectName("ghostButton")
+        self.test_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.test_button.setFixedHeight(38)
+        self.test_button.clicked.connect(self._test_connection)
+        key_row = QHBoxLayout()
+        key_row.setContentsMargins(0, 0, 0, 0)
+        key_row.setSpacing(8)
+        key_row.addWidget(self.key_input, 1)
+        key_row.addWidget(self.test_button, 0)
         fields.addWidget(self._field_label("API key"), 0, 0)
         fields.addWidget(self._field_label("Base URL"), 0, 1)
         fields.addWidget(self._field_label("Model"), 0, 2)
-        fields.addWidget(self.key_input, 1, 0)
+        fields.addLayout(key_row, 1, 0)
         fields.addWidget(self.base_url_input, 1, 1)
         fields.addWidget(self.model_combo, 1, 2)
         for column in range(3):
@@ -384,12 +398,6 @@ class SettingsPage(QWidget):
         actions.setSpacing(10)
         self.editor_status = make_label("", font(11.5, 500), colors.TEXT_SECONDARY, wrap=True)
         actions.addWidget(self.editor_status, 1)
-        self.test_button = QPushButton("Test connection")
-        self.test_button.setObjectName("ghostButton")
-        self.test_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.test_button.setFixedHeight(36)
-        self.test_button.clicked.connect(self._test_connection)
-        actions.addWidget(self.test_button)
         self.save_button = QPushButton("Save connector")
         self.save_button.setObjectName("primaryButton")
         self.save_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -547,22 +555,70 @@ class SettingsPage(QWidget):
 
     # ------------------------------------------------------------------ editor
 
+    def _locked_model_hint(self, spec: dict | None) -> str:
+        if spec is None:
+            return ""
+        if spec["requires_key"] and not self.key_input.text().strip():
+            return "Enter your API key and press Check API to load models."
+        return "Press Check API to verify the API and load models."
+
+    def _can_check_api(self, spec: dict | None = None) -> bool:
+        if spec is None:
+            spec = self._provider_spec(self._editing_id)
+        if spec is None or self._checking_api:
+            return False
+        if spec["requires_key"] and not self.key_input.text().strip():
+            return False
+        return True
+
+    def _invalidate_api_check(self, *, reset_models: bool = False) -> None:
+        was_checked = self._api_checked
+        self._api_checked = False
+        self._checking_api = False
+        self._test_token += 1
+        self.model_combo.setEnabled(False)
+        spec = self._provider_spec(self._editing_id)
+        if reset_models and was_checked and spec is not None:
+            populate_model_combo(self.model_combo, [], spec["model"])
+        self.editor_model_hint.setText(self._locked_model_hint(spec))
+        if was_checked:
+            self.editor_status.setStyleSheet(f"color: {colors.TEXT_SECONDARY}; background: transparent;")
+            self.editor_status.setText("Connection details changed \u00b7 check the API again.")
+        self.test_button.setEnabled(self._can_check_api(spec))
+
+    def _on_key_changed(self, _text: str) -> None:
+        if self._loading_editor or self.editor.isHidden():
+            return
+        self._invalidate_api_check(reset_models=True)
+
+    def _on_base_url_changed(self, _text: str) -> None:
+        if self._loading_editor or self.editor.isHidden():
+            return
+        self._invalidate_api_check(reset_models=True)
+
     def _open_editor(self, provider_id: str) -> None:
         spec = self._provider_spec(provider_id)
         if spec is None:
             return
         self._editing_id = spec["id"]
         self._test_token += 1
+        self._api_checked = False
+        self._checking_api = False
         self.editor_title.setText(f"Connect {spec['label']}")
 
         existing = self._companion_provider()
         matching = existing is not None and str(existing.get("id") or "") == spec["id"]
         base_url = str(existing.get("base_url") or "") if matching else spec["base_url"]
         model = str(existing.get("model") or "") if matching else spec["model"]
-        self.base_url_input.setText(base_url)
-        populate_model_combo(self.model_combo, [], model)
-        self.editor_model_hint.setText("")
-        self.key_input.clear()
+        self._loading_editor = True
+        try:
+            self.base_url_input.setText(base_url)
+            populate_model_combo(self.model_combo, [], model)
+            self.key_input.clear()
+        finally:
+            self._loading_editor = False
+        self.model_combo.setEnabled(False)
+        self.editor_model_hint.setText(self._locked_model_hint(spec))
         if spec["requires_key"]:
             self.key_input.setEnabled(True)
             self.key_input.setPlaceholderText(spec["key_placeholder"])
@@ -574,16 +630,22 @@ class SettingsPage(QWidget):
             self.key_input.setPlaceholderText(spec["key_placeholder"] or "No API key required")
             self.editor_key_hint.setText("Local/runtime provider \u00b7 no API key required.")
         self.editor_status.setStyleSheet(f"color: {colors.TEXT_SECONDARY}; background: transparent;")
-        self.editor_status.setText("Ready \u00b7 test the connection or save to hand it to the backend engine.")
-        self.test_button.setEnabled(True)
+        self.editor_status.setText("Ready \u00b7 check the API to unlock models, or save to hand it to the backend engine.")
+        self.test_button.setEnabled(self._can_check_api(spec))
         self.save_button.setEnabled(True)
         self.editor.setVisible(True)
-        self._request_models()
 
     def _close_editor(self) -> None:
         self._editing_id = ""
         self._test_token += 1
-        self.key_input.clear()
+        self._api_checked = False
+        self._checking_api = False
+        self._loading_editor = True
+        try:
+            self.key_input.clear()
+        finally:
+            self._loading_editor = False
+        self.model_combo.setEnabled(False)
         self.editor_model_hint.setText("")
         self.editor.setVisible(False)
 
@@ -606,14 +668,20 @@ class SettingsPage(QWidget):
         payload = self._editor_payload()
         if payload is None:
             return
+        spec = self._provider_spec(self._editing_id)
+        if not self._api_checked:
+            self.editor_model_hint.setText(self._locked_model_hint(spec))
+            return
         self.editor_model_hint.setText("Resolving models through the backend engine\u2026")
         try:
-            self.controller.resolve_models(payload["id"], payload)
+            self.controller.resolve_models(payload["id"])
         except Exception as exc:  # noqa: BLE001
             self.editor_model_hint.setText(f"Could not request models: {exc}")
 
     def _on_models_resolved(self, provider_id: str, ok: bool, models: object, message: str) -> None:
         if self.editor.isHidden() or str(provider_id or "") != self._editing_id:
+            return
+        if not self._api_checked:
             return
         spec = self._provider_spec(self._editing_id)
         current = str(self.model_combo.currentData() or self.model_combo.currentText() or "").strip()
@@ -630,30 +698,57 @@ class SettingsPage(QWidget):
         payload = self._editor_payload()
         if payload is None:
             return
+        spec = self._provider_spec(self._editing_id)
+        if spec is not None and spec["requires_key"] and not payload["api_key"]:
+            self.editor_status.setStyleSheet(f"color: {colors.AMBER}; background: transparent;")
+            self.editor_status.setText("Enter an API key before checking.")
+            return
         provider_id = payload["id"]
         self._test_token += 1
         token = self._test_token
+        self._checking_api = True
+        self._api_checked = False
+        self.model_combo.setEnabled(False)
+        self.editor_model_hint.setText("Waiting for API check before loading models.")
         self.test_button.setEnabled(False)
         self.editor_status.setStyleSheet(f"color: {colors.AMBER}; background: transparent;")
-        self.editor_status.setText("Testing connection through the backend engine\u2026")
+        self.editor_status.setText("Checking API through the backend engine\u2026")
         QTimer.singleShot(8000, lambda t=token: self._on_test_timeout(t))
-        self.controller.test_provider(provider_id, payload)
+        try:
+            self.controller.test_provider(provider_id, payload)
+        except Exception as exc:  # noqa: BLE001
+            self._checking_api = False
+            self.test_button.setEnabled(self._can_check_api(spec))
+            self.editor_status.setStyleSheet(f"color: {colors.AMBER}; background: transparent;")
+            self.editor_status.setText(f"Backend test failed: {exc}")
 
     def _on_test_timeout(self, token: int) -> None:
-        if token != self._test_token or self.editor.isHidden() or self.test_button.isEnabled():
+        if token != self._test_token or self.editor.isHidden() or not self._checking_api:
             return
-        self.test_button.setEnabled(True)
+        self._checking_api = False
+        spec = self._provider_spec(self._editing_id)
+        self.test_button.setEnabled(self._can_check_api(spec))
         self.editor_status.setStyleSheet(f"color: {colors.AMBER}; background: transparent;")
         self.editor_status.setText("No response from the backend engine.")
 
     def _on_provider_test_finished(self, provider_id: str, ok: bool, message: str) -> None:
-        if self.editor.isHidden() or provider_id != self._editing_id:
+        if self.editor.isHidden() or provider_id != self._editing_id or not self._checking_api:
             return
         self._test_token += 1
-        self.test_button.setEnabled(True)
+        self._checking_api = False
+        spec = self._provider_spec(self._editing_id)
+        self.test_button.setEnabled(self._can_check_api(spec))
         color = colors.GREEN if ok else colors.AMBER
         self.editor_status.setStyleSheet(f"color: {color}; background: transparent;")
         self.editor_status.setText(message or ("Connection OK" if ok else "Connection failed"))
+        if ok:
+            self._api_checked = True
+            self.model_combo.setEnabled(True)
+            self._request_models()
+        else:
+            self._api_checked = False
+            self.model_combo.setEnabled(False)
+            self.editor_model_hint.setText("API check failed \u00b7 model selection stays locked.")
 
     def _save_connector(self) -> None:
         payload = self._editor_payload()
@@ -663,7 +758,12 @@ class SettingsPage(QWidget):
         profile["provider"] = payload
         profile.setdefault("onboarding_complete", True)
         self._saving = True
-        self.key_input.clear()
+        self._loading_editor = True
+        try:
+            self.key_input.clear()
+        finally:
+            self._loading_editor = False
+        self._invalidate_api_check(reset_models=False)
         self.editor_status.setStyleSheet(f"color: {colors.TEXT_SECONDARY}; background: transparent;")
         self.editor_status.setText("Handing connector to the backend engine\u2026")
         self.controller.save_profile(profile)

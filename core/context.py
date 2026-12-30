@@ -25,3 +25,9 @@ class Context:
                 "base_url": "https://generativelanguage.googleapis.com"
             }
         }
+
+        # Runtime draft values for keys being tested before they become active.
+        self.PENDING_API_KEYS: dict[str, str] = {}
+        self.PENDING_BASE_URLS: dict[str, str] = {}
+        # Confirmed runtime keys waiting to be written to keyring.
+        self.UNSAVED_PROVIDERS: set[str] = set()

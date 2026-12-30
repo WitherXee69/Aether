@@ -9,3 +9,4 @@ tools/shots/smoke/
 .idea/
 tools/
 /docs/
+/.vscode/*

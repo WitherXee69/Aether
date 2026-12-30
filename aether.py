@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication
 from core.API.resolver import Resolver
 from core.context import Context
 from core.engine import Engine
+from core.security.credential_manager.credential_manager import CredentialManager
 from version import __version__
 from ui.controller import AetherController
 from ui.main_window import MainWindow
@@ -91,12 +92,17 @@ def create_application(argv: list[str] | None = None) -> QApplication:
 
 def _build_engine() -> Engine:
     """Create the preview engine with the backend model resolver attached."""
-    resolver = Resolver(Context())
+    context = Context()
+    try:
+        CredentialManager(context).get_APIs()
+    except Exception:  # noqa: BLE001
+        pass
+    resolver = Resolver(context)
     try:
         resolver.resolve_API()
     except Exception:  # noqa: BLE001
         pass
-    return Engine(resolver=resolver)
+    return Engine(resolver=resolver, context=context)
 
 
 def main() -> int:

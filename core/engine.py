@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import copy
+import tomllib
 from typing import Any
+
+from core.notifier import notifier
 
 STANDARD_BOOT_STEPS: tuple[tuple[str, str, str], ...] = (
     ("memory", "Memory modules", "Scanning memory modules\u2026"),
@@ -17,64 +20,6 @@ _PREVIEW_PROFILE: dict[str, Any] = {
     "onboarding_complete": False,
     "provider": None,
 }
-
-_PREVIEW_PROVIDERS: tuple[dict[str, Any], ...] = (
-    {
-        "id": "openai",
-        "label": "OpenAI",
-        "hint": "Official OpenAI API for GPT models.",
-        "base_url": "https://api.openai.com/v1",
-        "model": "gpt-4o-mini",
-        "key_placeholder": "sk-...",
-        "requires_key": True,
-    },
-    {
-        "id": "anthropic",
-        "label": "Anthropic",
-        "hint": "Claude models through the Anthropic API.",
-        "base_url": "https://api.anthropic.com/v1",
-        "model": "claude-3-5-haiku-latest",
-        "key_placeholder": "sk-ant-...",
-        "requires_key": True,
-    },
-    {
-        "id": "google",
-        "label": "Google Gemini",
-        "hint": "Gemini models through Google AI Studio.",
-        "base_url": "https://generativelanguage.googleapis.com/v1beta",
-        "model": "gemini-2.0-flash",
-        "key_placeholder": "AIza...",
-        "requires_key": True,
-    },
-    {
-        "id": "openrouter",
-        "label": "OpenRouter",
-        "hint": "One API key for many hosted models.",
-        "base_url": "https://openrouter.ai/api/v1",
-        "model": "openai/gpt-4o-mini",
-        "key_placeholder": "sk-or-...",
-        "requires_key": True,
-    },
-    {
-        "id": "ollama",
-        "label": "Ollama (local)",
-        "hint": "Local Ollama runtime; no API key needed.",
-        "base_url": "http://localhost:11434/v1",
-        "model": "llama3.2",
-        "key_placeholder": "No key needed for local Ollama",
-        "requires_key": False,
-    },
-    {
-        "id": "custom",
-        "label": "Custom endpoint",
-        "hint": "Any OpenAI-compatible endpoint.",
-        "base_url": "https://api.example.com/v1",
-        "model": "",
-        "key_placeholder": "Optional API key",
-        "requires_key": True,
-    },
-)
-
 
 def _clean_profile(profile: dict[str, Any] | None) -> dict[str, Any]:
     data = profile if isinstance(profile, dict) else {}
@@ -96,9 +41,18 @@ def _clean_profile(profile: dict[str, Any] | None) -> dict[str, Any]:
         "provider": provider,
     }
 
+_PROVIDER_ALIASES: dict[str, str] = {
+    "google": "genai",
+    "gemini": "genai",
+}
+
+
+def _provider_id(provider: str) -> str:
+    provider_id = str(provider or "").strip().lower()
+    return _PROVIDER_ALIASES.get(provider_id, provider_id)
+
 
 class Engine:
-
     _PREVIEW_BOOT_SCRIPT: tuple[tuple[int, str | None, str, str], ...] = (
         (0, "memory", "checking", "Scanning memory modules\u2026"),
         (170, "memory", "offline", "Not attached \u00b7 preview"),
@@ -111,20 +65,33 @@ class Engine:
 
     def __init__(self, resolver: Any | None = None, context: Any | None = None) -> None:
         self.resolver = resolver
+        self.context = context if context is not None else getattr(resolver, "context", None)
         self._boot_started = False
         self._profile = _clean_profile(_PREVIEW_PROFILE)
 
-    def is_connected(self) -> bool:
+    @staticmethod
+    def is_connected() -> bool:
         return False
 
     def get_profile(self) -> dict[str, Any]:
         return copy.deepcopy(self._profile)
 
-    def get_providers(self) -> list[dict[str, Any]]:
-        return [copy.deepcopy(item) for item in _PREVIEW_PROVIDERS]
+    @staticmethod
+    def get_providers() -> list[dict[str, Any]]:
+        with open("config/ProviderConfig.toml", "rb") as f:
+            providers_data = tomllib.load(f)
+        raw = providers_data.get("providers", {})
+        if isinstance(raw, dict):
+            items = list(raw.values())
+        elif isinstance(raw, (list, tuple)):
+            items = list(raw)
+        else:
+            items = []
+        return [copy.deepcopy(item) for item in items if isinstance(item, dict)]
 
     def save_profile(self, profile: dict[str, Any]) -> tuple[bool, str]:
         self._profile = _clean_profile(profile)
+        self.flush_credentials()
         return (
             False,
             "Preview mode \u00b7 setup kept for this session only; no backend persisted it.",
@@ -164,14 +131,102 @@ class Engine:
             "finish_delay_ms": finish_delay,
         }
 
+    def _stage_provider(self, provider_id: str, config: dict[str, Any] | None) -> None:
+        ctx = self.context
+        if ctx is None:
+            return
+        payload = config if isinstance(config, dict) else {}
+        api_key = str(payload.get("api_key") or "").strip()
+        base_url = str(payload.get("base_url") or "").strip()
+        pending_keys = getattr(ctx, "PENDING_API_KEYS", None)
+        if not isinstance(pending_keys, dict):
+            pending_keys = ctx.PENDING_API_KEYS = {}
+        pending_urls = getattr(ctx, "PENDING_BASE_URLS", None)
+        if not isinstance(pending_urls, dict):
+            pending_urls = ctx.PENDING_BASE_URLS = {}
+        if api_key:
+            pending_keys[provider_id] = api_key
+        else:
+            pending_keys.pop(provider_id, None)
+        if base_url:
+            pending_urls[provider_id] = base_url
+        else:
+            pending_urls.pop(provider_id, None)
+
+    def _clear_pending_provider(self, provider_id: str) -> None:
+        ctx = self.context
+        if ctx is None:
+            return
+        for attr in ("PENDING_API_KEYS", "PENDING_BASE_URLS"):
+            pending = getattr(ctx, attr, None)
+            if isinstance(pending, dict):
+                pending.pop(provider_id, None)
+
     def test_provider(self, provider_id: str, config: dict[str, Any]) -> tuple[bool, str]:
-        return (
-            False,
-            "Preview mode \u00b7 no backend attached to test this connection.",
-        )
+        pid = _provider_id(provider_id)
+        ctx = self.context
+        if ctx is None or self.resolver is None or not hasattr(self.resolver, "test_provider"):
+            return (
+                False,
+                "Preview mode \u00b7 no backend attached to test this connection.",
+            )
+
+        self._stage_provider(pid, config)
+        try:
+            ok, message = self.resolver.test_provider(pid)
+        except Exception as exc:  # noqa: BLE001
+            ok, message = False, f"API check failed: {exc}"
+
+        if ok:
+            payload = config if isinstance(config, dict) else {}
+            api_key = str(payload.get("api_key") or "").strip()
+            base_url = str(payload.get("base_url") or "").strip()
+            if api_key:
+                ctx.API_KEYS[pid] = api_key
+            if base_url:
+                ctx.Providers_Datasheet.setdefault(pid, {})["base_url"] = base_url
+            dirty = getattr(ctx, "UNSAVED_PROVIDERS", None)
+            if not isinstance(dirty, set):
+                dirty = ctx.UNSAVED_PROVIDERS = set()
+            dirty.add(pid)
+            refresh = getattr(self.resolver, "resolve_API", None)
+            if callable(refresh):
+                try:
+                    refresh()
+                except Exception:  # noqa: BLE001
+                    pass
+        self._clear_pending_provider(pid)
+        return bool(ok), str(message)
 
     def get_models(self, provider_id: str) -> list[str]:
+        if self.resolver is None:
+            return None
         return self.resolver.resolve_models(provider_id)
+
+    def flush_credentials(self) -> None:
+        ctx = self.context
+        if ctx is None:
+            return
+        dirty = getattr(ctx, "UNSAVED_PROVIDERS", None)
+        if not isinstance(dirty, set) or not dirty:
+            return
+        try:
+            from core.security.credential_manager.credential_manager import CredentialManager
+            manager = CredentialManager(ctx)
+        except Exception as exc:  # noqa: BLE001
+            notifier.error(f"Could not prepare credential storage: {exc}")
+            return
+        for pid in list(dirty):
+            api_key = str((getattr(ctx, "API_KEYS", {}) or {}).get(pid) or "").strip()
+            if not api_key:
+                dirty.discard(pid)
+                continue
+            try:
+                manager.change_credentials(pid, api_key)
+            except Exception as exc:  # noqa: BLE001
+                notifier.error(f"Could not save {pid} credentials: {exc}")
+                continue
+            dirty.discard(pid)
 
     def submit_message(self, text: str) -> bool:
         print(text)
@@ -181,4 +236,5 @@ class Engine:
         return None
 
     def shutdown(self) -> None:
+        self.flush_credentials()
         return None
