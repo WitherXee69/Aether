@@ -99,7 +99,7 @@ def _build_engine() -> Engine:
         pass
     resolver = Resolver(context)
     try:
-        resolver.resolve_API()
+        resolver.resolve_API_runtime()
     except Exception:  # noqa: BLE001
         pass
     return Engine(resolver=resolver, context=context)
